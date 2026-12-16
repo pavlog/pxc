@@ -225,6 +225,13 @@ def check_git_pull():
     git(work, "commit", "-m", "one")
     git(work, "push", "origin", "HEAD:main")
     git(base, "clone", "-b", "main", str(origin), str(clone))
+    fork = "https://github.com/example/pxc.git"
+    git(clone, "remote", "set-url", "origin", fork)
+    assert update.install_kind(clone) == "zip"
+    git(clone, "config", "--local", "pxc.updateFork", fork)
+    assert update.install_kind(clone) == "git"
+    git(clone, "remote", "set-url", "origin", str(origin))
+    assert update.install_kind(clone) == "zip"
     real = update.is_public_repo_url
     update.is_public_repo_url = lambda u: True          # the local origin stands in for github.com/phil-haderer/pxc
     try:

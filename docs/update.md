@@ -1,5 +1,18 @@
 # Update
 
+## Fork updates
+
+GitHub Actions checks upstream main daily at 11:37 UTC. You can also run **Sync upstream PxC** manually.
+A clean merge must pass the fork tests before publication. Conflicts, workflow changes and failed checks leave main unchanged.
+Review failed runs in Actions. Resolve conflicts on a separate branch and rerun the workflow.
+
+For a trusted fork cloned from GitHub over HTTPS, track its main branch and pin its exact URL with
+`git config --local pxc.updateFork https://github.com/OWNER/pxc.git` (replace OWNER).
+**Update now** then pulls the tracked branch with fast-forward only. Release notices still follow the original project.
+Run `git pull --ff-only` to pick up fork changes between releases. Restart PxC after updating.
+
+## Installation methods
+
 [← Back to the README](../README.md)
 
 - Once a day at the start PxC asks GitHub for a newer version (GitHub sees your IP address and the PxC version, nothing else). Untick **Check for updates** in gear <img src="../readme-images/icons/gear.png" alt="gear" width="20" height="20"> ▸ **Other settings** to stop it; **Check now** asks at once.

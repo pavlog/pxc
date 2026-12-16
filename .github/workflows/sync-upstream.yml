@@ -1,0 +1,102 @@
+name: Sync upstream PxC
+
+on:
+  schedule:
+    - cron: '37 11 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: https://github.com/phil-haderer/pxc.git
+
+jobs:
+  check:
+    if: github.event.repository.fork && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    outputs:
+      upstream: ${{ steps.merge.outputs.upstream }}
+      tree: ${{ steps.merge.outputs.tree }}
+      changed: ${{ steps.merge.outputs.changed }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare a clean merge
+        id: merge
+        run: |
+          set -euo pipefail
+          git fetch --no-tags "$UPSTREAM" refs/heads/main
+          upstream=$(git rev-parse FETCH_HEAD)
+          echo "upstream=$upstream" >> "$GITHUB_OUTPUT"
+          if git merge-base --is-ancestor "$upstream" HEAD; then
+            echo "Already in sync." >> "$GITHUB_STEP_SUMMARY"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+          if ! git merge-tree --write-tree HEAD "$upstream" > "$RUNNER_TEMP/merge"; then
+            cat "$RUNNER_TEMP/merge"
+            echo "::error::Merge conflict. Resolve on a separate branch. Main is unchanged."
+            exit 1
+          fi
+          tree=$(head -1 "$RUNNER_TEMP/merge")
+          git diff --exit-code --stat HEAD "$tree" -- .github/workflows || {
+            echo "::error::Review upstream workflow changes manually."
+            exit 1
+          }
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          git read-tree --reset -u "$tree"
+      - name: Check fork features and updater
+        run: |
+          set -euo pipefail
+          if ! /usr/bin/python3 -c 'import tkinter, venv' || ! command -v xvfb-run || ! command -v xauth; then
+            sudo apt-get update -qq
+            sudo apt-get install -y python3-tk python3-venv xvfb xauth
+          fi
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/test-env"
+          source "$RUNNER_TEMP/test-env/bin/activate"
+          python -m pip install -q -r requirements.txt
+          python -m compileall -q pccomfy
+          python tests/test_comfylife.py
+          xvfb-run -a python tests/test_comfystart.py
+          xvfb-run -a python tests/test_update_check.py
+          grep -Fq 'comfylife.launch(' pccomfy/comfystart.py
+          grep -Fq 'comfylife.IDLE' pccomfy/ui_other_settings.py
+          grep -Fq 'comfylife.STOP' pccomfy/ui_other_settings.py
+
+  publish:
+    needs: check
+    if: needs.check.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: Recreate the tested merge without running upstream code
+        env:
+          EXPECTED_TREE: ${{ needs.check.outputs.tree }}
+          REVISION: ${{ needs.check.outputs.upstream }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags "$UPSTREAM" refs/heads/main
+          test "$(git rev-parse FETCH_HEAD)" = "$REVISION"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          tree=$(git merge-tree --write-tree HEAD "$REVISION")
+          test "$tree" = "$EXPECTED_TREE"
+          git diff --exit-code --stat HEAD "$tree" -- .github/workflows
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          commit=$(git commit-tree "$tree" -p HEAD -p "$REVISION" -m "Merge upstream PxC updates")
+          git push origin "$commit:refs/heads/main"
+          echo "Merged $REVISION as $commit." >> "$GITHUB_STEP_SUMMARY"

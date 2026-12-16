@@ -4,7 +4,7 @@ A1: at the start, at most once a day (`due`), in the background; A2: the button 
 GitHub releases of the public repo (`RELEASES_API`) for the latest release; GitHub sees the IP address and the user agent
 "PxC/<version>", nothing else. The tick "Check for updates" (Other settings, ticked from the factory) switches A1 off.
 B1: the line in Other settings opens the release page; the steps stand under it. B3: a folder from `git clone` of the public
-repo is updated with `git pull --ff-only` (`git_update`); never in any other git folder (the private working repo).
+repo is updated with `git pull --ff-only` (`git_update`); forks require an explicit local URL pin.
 
 A test script never reaches GitHub (`fetch_latest` refuses the real address under testguard); tests start their own server."""
 from __future__ import annotations
@@ -231,7 +231,17 @@ def install_kind(root: Path = ROOT) -> str:
         url = _git(root, "remote", "get-url", remote, timeout=10).stdout.strip() if remote else ""
     except (OSError, subprocess.SubprocessError):
         return "zip"
-    return "git" if branch == "main" and is_public_repo_url(url) else "zip"
+    if branch != "main" or not url:
+        return "zip"
+    if is_public_repo_url(url):
+        return "git"
+    # Only trust the exact fork URL explicitly approved in this local clone.
+    try:
+        pin = _git(root, "config", "--local", "--get", "pxc.updateFork", timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return "zip"
+    return "git" if (pin.returncode == 0 and pin.stdout.strip() == url
+                     and re.fullmatch(r"https://github\.com/[a-zA-Z0-9-]+/pxc(?:\.git)?", url)) else "zip"
 
 
 def is_public_repo_url(url: str) -> bool:
