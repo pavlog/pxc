@@ -177,6 +177,9 @@ Not every model offers every function or mode: Krea, for example, only does Text
 - **Custom LoRAs** (their own fold-out above Advanced settings ▸ Add): each model keeps its own list, with no limit on the number. **Disable custom LoRAs in PxC** (Other settings) hides them and sends none.
 - **Trigger words** (optional): with [ComfyUI-Lora-Manager](https://github.com/willmiao/ComfyUI-Lora-Manager) installed in ComfyUI, a tag icon in a custom LoRA's row lists its trigger words (a word, several or a whole sentence); a click adds one to the prompt. Other settings ▸ LoRA Manager can add them by itself when you pick a LoRA. Without it everything works as before.
 - **Start ComfyUI from PxC:** gear window ▸ Other settings ▸ **Start ComfyUI** ▸ **ComfyUI start file** (for the portable ComfyUI `run_nvidia_gpu.bat`), then **Start ComfyUI**, or tick **Start ComfyUI when PxC starts**. Only for ComfyUI on this computer; off by default.
+  - **Free VRAM after 5 minutes without a generation** unloads models once the queue has been idle for five minutes. ComfyUI stays open and reloads the models on the next run.
+  - **Stop ComfyUI when PhotoCraft exits** ends the server, including running and queued jobs. Closing only the PxC panel leaves it running.
+  - Both switches default to off and take effect when PxC next starts a local server. Use a dedicated server with a start script that stays open. PxC skips servers it cannot identify as children of the start file, including already running and remote servers. Shutdown also requires a matching PhotoCraft control session. If upgrading manually, install the updated requirements first.
 - Window too small or too big? Gear <img src="../readme-images/icons/gear.png" alt="gear" width="20" height="20"> window ▸ **Other settings** ▸ **Interface scale**.
 
 ## Shortcuts

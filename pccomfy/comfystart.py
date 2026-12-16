@@ -5,7 +5,7 @@ Easy Install ``.bat``, his own ``.sh``). PxC runs exactly that file in its own f
 ``comfyui_start_file`` (the path) and ``comfyui_autostart`` (true: start it when PxC opens and nothing answers; off by default).
 
 Only a ComfyUI on this computer is started (never with an address of another PC), and a second start is refused while the first
-one is still running. Closing ComfyUI is not done here: only the user closes what PxC started.
+one is still running. Optional memory and shutdown controls apply only to a verified local child.
 """
 from __future__ import annotations
 
@@ -96,6 +96,12 @@ def start(path: str | None = None, url: str | None = None, popen=subprocess.Pope
     finally:
         if log is not None:
             log.close()
+    if popen is subprocess.Popen:
+        from . import comfylife
+        try:
+            comfylife.launch(_proc, url)
+        except (ImportError, OSError, ValueError, RuntimeError):
+            return True, "ComfyUI started without session controls. Check the start file and rerun setup."
     return True, "ComfyUI is starting. PxC connects as soon as it answers."
 
 

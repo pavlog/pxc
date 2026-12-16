@@ -499,6 +499,18 @@ class OtherSettingsMixin:
                                                   variable=self.v_comfy_auto, style="SetText.TCheckbutton",
                                                   command=self._comfy_start_save)
         cb.pack(anchor="w", pady=(6, 0))
+        from . import comfylife
+        for key, label, tip in (
+            (comfylife.IDLE, "Free VRAM after 5 minutes without a generation",
+             "Unload models when the queue stays empty. The next generation reloads them."),
+            (comfylife.STOP, "Stop ComfyUI when PhotoCraft exits",
+             "Closing PhotoCraft stops this server, including any running jobs. Closing the PxC panel alone keeps it running."),
+        ):
+            var = tk.BooleanVar(value=cfgmod.get_setting(key) is True)
+            option = ttk.Checkbutton(box, text=label, variable=var, style="SetText.TCheckbutton",
+                                     command=lambda k=key, v=var: cfgmod.set_setting(k, v.get() or None))
+            option.pack(anchor="w", pady=(4, 0))
+            Tooltip(option, tip + " Applies next time PxC starts a local server.")
         # the note ("Start file found" …) right under the path row, over the tick (G88, user 14.12.), packed only while it
         # has text (G72, user 12.12.: no empty line)
         self.lbl_comfy_start = ttk.Label(box, text="", style=SET_STYLES["muted"], justify="left", wraplength=self._px(520))
