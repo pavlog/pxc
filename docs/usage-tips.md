@@ -41,6 +41,7 @@ On this page: [Functions at a glance](#functions-at-a-glance) (every function an
 <img src="../readme-images/icons/fill.png" alt="" width="20" height="20">
 
 - Changes only the area you select. Choose one of two buttons over the prompt ("Add something new" is chosen at first). Both work with Ideogram 4.6, Qwen Image 2.1, Flux 3, Flux 2, Fibo and MiniMax H3 Image.
+- **Prompt Templates** has ready sentences for both buttons, with and without a reference image; click one and type over the selected word.
 - Fill and Remove make three variants (×3); a small window shows them, one click puts that one in PhotoCraft. If none fits, run again.
 
 #### Add something new
@@ -49,15 +50,16 @@ On this page: [Functions at a glance](#functions-at-a-glance) (every function an
 - **With a prompt** it puts a new object into the selection. Describe only what should appear in the selection, not the whole picture: "a red bicycle", not "a street with a red bicycle".
 - Draw the selection about the size the new object should have.
 - **With a reference image** (Ideogram 4.6, Qwen Image 2.1, Flux 2, Flux 3, MiniMax H3 Image; experimental with Flux 3): put one image into the slot under the prompt and say what to do with it, e.g. "place the cup from image 2 on the table" (type @ to pick its name).
-- A new object that casts a shadow or gives off light changes more of the picture than the selection. Is its shadow or light cut off? Raise **Context** (it stands right under Generate here) or select a larger area.
+- **Context matters most here**, so it stands right under Generate: the new object is not in the picture yet, and the model judges its size, light and shadow only from the surroundings it sees around your selection. A new object that casts a shadow or gives off light changes more of the picture than the selection. Is its shadow or light cut off? Raise **Context** or select a larger area.
 - Ideogram 4.6 sends the area around your selection and tells the model the place itself, so "Enable Magic Prompt" stays off (grey) here.
 
 #### Edit what's there
 
 - Changes only what is already in the selection, e.g. "make the table marble". It needs a prompt and sends it as you wrote it.
 - The result may reach past the selection where the new object is larger.
-- **With a reference image** (Ideogram 4.6, Qwen Image 2.1, Flux 2, Flux 3, MiniMax H3 Image): name both images, e.g. "make the jacket in image 1 the pattern of image 2" or "replace the tree in image 1 with the baobab tree from image 2". Context stays in the Advanced settings.
-- Ideogram 4.6 always runs Magic Prompt here.
+- **With a reference image** (Ideogram 4.6, Qwen Image 2.1, Flux 2, Flux 3, MiniMax H3 Image): name both images, e.g. "make the jacket in image 1 the pattern of image 2" or "replace the tree in image 1 with the baobab tree from image 2".
+- **Context matters less here**, so it stays in the Advanced settings: what you change is already in the selection and shows the model its size, light and place. More Context only spreads the model's pixels over a larger area, which makes a large selection softer and the run slower.
+- Ideogram 4.6 runs Magic Prompt here unless you untick "Enable Magic Prompt": it usually helps, but can change more than you asked for. Unticked, some edits fail.
 
 ### Remove Selection
 
@@ -119,7 +121,7 @@ Five modes in a list.
 <img src="../readme-images/icons/upscale.png" alt="" width="20" height="20">
 
 - Pick a factor (1.5x to 4x) in the row "Upscale factor". The whole picture is enlarged into a new document, up to 16 MP. Fibo goes up to 3x.
-- **Kandinsky ImageSR 2.0** enlarges 1.5x to 4x without a prompt; the **Creativity** slider (0 to 8) sets how much new detail it adds. With 8 GB of VRAM 3x and 4x can take many minutes, and Stop only works once the picture is finished. It needs the node pack [kandinsky-imagesr](https://github.com/kandinskylab/kandinsky-image-sr), diffusers 0.41.0 or newer in ComfyUI's Python, an NVIDIA graphics card and ComfyUI on the same computer ([details](model-downloads.md)).
+- **Kandinsky ImageSR 2.0** enlarges 1.5x to 4x without a prompt; the **Creativity** slider (0 to 8) sets how much new detail it adds. With 8 GB of VRAM 3x and 4x can take many minutes, and Stop only works once the picture is finished. It needs the node pack [kandinsky-imagesr](https://github.com/kandinskylab/kandinsky-image-sr), diffusers 0.41.0 or newer in ComfyUI's Python, and an NVIDIA graphics card in ComfyUI's computer ([details](model-downloads.md)).
 - Pull **Mix Source/New** below 100 % when the result looks over-sharp.
 
 ## Which model offers which function
@@ -131,7 +133,7 @@ Not every model offers every function or mode: Krea, for example, only does Text
 | Text to Image | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | | ✓ |
 | Layout to Image (draw boxes) | ✓ | | | | | ✓ | | | ✓ | ✓ | | |
 | Fill Selection | ✓ | ✓ | ✓ | ✓ | | | ✓ | | | ✓ | | |
-| Upscale (new file) | ✓ | ✓ | ✓ | ✓ (up to 3x) | | | | | | | ✓ | |
+| Upscale (new file) | ✓ | ✓ | ✓ | ✓ | | | | | | | ✓ | |
 | Refine Image (same size) | ✓ | ✓ | ✓ | ✓ | | | ✓ | | | | ✓ | |
 | Edit › Edit image | ✓ | ✓ | ✓ | ✓ | | | ✓ | | | ✓ | | |
 | Edit › Multi image edit (experimental) | ✓ | ✓ | ✓ | | | | ✓ | | | ✓ | | |
@@ -145,6 +147,7 @@ Not every model offers every function or mode: Krea, for example, only does Text
 
 - **Download missing files** (gear window ▸ the model) gets each model as one pack, every file in the right ComfyUI folder. The lists for downloading by hand are on [Model downloads](model-downloads.md).
 - Already have a model? Pick your own file in the gear window ▸ Model Links: bf16, fp8, nvfp4, or GGUF with [ComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF).
+- Keep your models in a shared folder or under other names? **Link** picks the file; for symlinks, the live preview decoders and the Kandinsky bundle folder see [Model files and their folders](models-map.md) (every path, size and SHA-256, also as [plain text](models-map.txt)).
 - Seven other versions (Qwen Image 2.1 Turbo, MOSS Image Base, Kromoss, Fibo 2.0 Dev, Krea 2 Turbo fp8, MiniMax H3 w4a8, Z-Image Base) are recognised and run with their model-card settings.
 - **Hide this model** is for models you do not use; **Check files** (Model Links ▸ ⋯) finds damaged downloads.
 
@@ -153,7 +156,7 @@ Not every model offers every function or mode: Krea, for example, only does Text
 **Prompts**
 - <img src="../readme-images/icons/palette.png" alt="" width="20" height="20">&nbsp;**Prompt Templates** add a ready-made style ([examples](styles.md)) or one of your own saved prompts.
 - <img src="../readme-images/icons/describe.png" alt="" width="20" height="20">&nbsp;**Describe Canvas:** an LLM describes your picture, so you can reuse the description as a prompt for Text to Image.
-- **Enhance my Prompt with LLM** (Text to Image, Fill Selection, Edit image, Multi image edit): a text model rewrites your prompt in detail; for edits it looks at the canvas and reference images first, and **Reroll prompt** has it write a new one. In Sketch to image, Scribble on photo and Scribble with reference it reads your drawing and writes the full prompt itself. In Remove Selection it names what to remove when you leave the prompt empty. MiniMax H3 Image has no Enhance for now: it sends your prompt as you typed it.
+- **Enhance my Prompt with LLM** (Text to Image, Fill Selection, Edit image, Multi image edit): a text model rewrites your prompt in detail; for edits it looks at the canvas and reference images first, and **Reroll prompt** has it write a new one. In Sketch to image, Scribble on photo and Scribble with reference it reads your drawing and writes the full prompt itself. In Remove Selection it names what to remove when you leave the prompt empty. MiniMax H3 Image offers it in Text to Image and Edit image only.
 
 **Results**
 - **Variants:** several results as layers in one group; Fill and Remove instead show three versions in a small window beside PxC, where you pick one. A **live preview** shows the picture while it is made.
@@ -163,7 +166,7 @@ Not every model offers every function or mode: Krea, for example, only does Text
 - **Save every image automatically** (Other settings ▸ Save image): one tick per function. Saved Text to Image and Layout to Image pictures keep their settings: drop one on PxC to load its prompt or all its settings again.
 
 **Selection, reference pictures and cut-out**
-- <img src="../readme-images/icons/cut.png" alt="" width="20" height="20">&nbsp;**Cut out** (scissors, bottom right): one window with four tabs. **BiRefNet** and **RMBG-2.0** cut out the main object (press Compute), **SAM 3** selects what you click or name, **RMBG-3.0** draws a soft mask also for glass, hair and smoke (optionally with a note what the object is made of). With a selection, only the rectangle around it is used (lasso or rectangle). **Create layer with mask** adds a copy of the picture with the mask as a new layer; **Use as selection** makes it the selection, ready for Fill or Remove. Needs the optional files under [Model downloads](model-downloads.md).
+- <img src="../readme-images/icons/cut.png" alt="" width="20" height="20">&nbsp;**Cut out** (scissors, bottom right): one window with four tabs. **BiRefNet** and **RMBG-2.0** cut out the main object (press Compute), **SAM 3** selects what you click or name, **RMBG-3.0** draws a soft mask also for glass, hair and smoke (optionally with a note what the object is made of). With a selection, only the rectangle around it is used (lasso or rectangle). **Create layer with mask** adds a copy of the picture with the mask as a new layer; **Use as selection** makes it the selection, ready for Fill or Remove. **Grow** (bottom right) makes the blue area wider (plus) or narrower (minus) by whole pixels; press **Refresh** to see it. Needs the optional files under [Model downloads](model-downloads.md).
 - Drop, paste (Ctrl+V) or add pictures to the **reference slots**; name a slot in the prompt with **@** or a click on its tag. The scissors on a slot cut out its background with BiRefNet.
 
 **Queue, batch and team use**

@@ -9,14 +9,24 @@ program (window test on Linux Mint 15.11.: with "always on top" it did not minim
 libX11 through ctypes: no new dependency (every X11 desktop has the library). Wayland without XWayland, or no libX11:
 `api()` returns None and the window keeps "always on top" as before. Windows never loads this module's library.
 """
+
 from __future__ import annotations
 
+import ctypes
+import ctypes.util
 import os
 import sys
 
 BUTTON1_MASK = 1 << 8
 XK_ESCAPE = 0xFF1B
-VK_LBUTTON, VK_ESCAPE = 0x01, 0x1B        # the Windows key codes winlink.guard_menus asks for
+VK_LBUTTON, VK_ESCAPE = 0x01, 0x1B  # the Windows key codes winlink.guard_menus asks for
+MWM_HINTS_DECORATIONS = 1 << 1
+PROP_MODE_REPLACE = 0
+
+
+def mwm_hints_no_decorations() -> tuple[int, int, int, int, int]:
+    """_MOTIF_WM_HINTS (flags, functions, decorations, input mode, status): only the decorations field counts: none."""
+    return (MWM_HINTS_DECORATIONS, 0, 0, 0, 0)
 
 
 def available() -> bool:
@@ -35,8 +45,6 @@ class X11Api:
     """The part of winlink.Win32Api that winlink's link and menu rules need, on X11. Window ids are X window ids."""
 
     def __init__(self):
-        import ctypes
-        import ctypes.util
         self.c = ctypes
         path = ctypes.util.find_library("X11") or "libX11.so.6"
         x = ctypes.CDLL(path)
@@ -46,24 +54,71 @@ class X11Api:
         x.XDefaultRootWindow.restype, x.XDefaultRootWindow.argtypes = ul, [vp]
         x.XInternAtom.restype, x.XInternAtom.argtypes = ul, [vp, ctypes.c_char_p, c_int]
         x.XGetWindowProperty.restype = c_int
-        x.XGetWindowProperty.argtypes = [vp, ul, ul, ctypes.c_long, ctypes.c_long, c_int, ul, ctypes.POINTER(ul),
-                                         ctypes.POINTER(c_int), ctypes.POINTER(ul), ctypes.POINTER(ul), ctypes.POINTER(vp)]
+        x.XGetWindowProperty.argtypes = [
+            vp,
+            ul,
+            ul,
+            ctypes.c_long,
+            ctypes.c_long,
+            c_int,
+            ul,
+            ctypes.POINTER(ul),
+            ctypes.POINTER(c_int),
+            ctypes.POINTER(ul),
+            ctypes.POINTER(ul),
+            ctypes.POINTER(vp),
+        ]
         x.XFree.argtypes = [vp]
         x.XSetTransientForHint.argtypes = [vp, ul, ul]
         x.XDeleteProperty.argtypes = [vp, ul, ul]
         x.XFlush.argtypes = [vp]
+        x.XChangeProperty.argtypes = [vp, ul, ul, ul, c_int, c_int, vp, c_int]
         x.XQueryPointer.restype = c_int
-        x.XQueryPointer.argtypes = [vp, ul, ctypes.POINTER(ul), ctypes.POINTER(ul), ctypes.POINTER(c_int), ctypes.POINTER(c_int),
-                                    ctypes.POINTER(c_int), ctypes.POINTER(c_int), ctypes.POINTER(c_uint)]
+        x.XQueryPointer.argtypes = [
+            vp,
+            ul,
+            ctypes.POINTER(ul),
+            ctypes.POINTER(ul),
+            ctypes.POINTER(c_int),
+            ctypes.POINTER(c_int),
+            ctypes.POINTER(c_int),
+            ctypes.POINTER(c_int),
+            ctypes.POINTER(c_uint),
+        ]
         x.XQueryKeymap.argtypes = [vp, ctypes.c_char_p]
         x.XKeysymToKeycode.restype, x.XKeysymToKeycode.argtypes = ctypes.c_ubyte, [vp, ul]
         x.XTranslateCoordinates.restype = c_int
-        x.XTranslateCoordinates.argtypes = [vp, ul, ul, c_int, c_int, ctypes.POINTER(c_int), ctypes.POINTER(c_int), ctypes.POINTER(ul)]
+        x.XTranslateCoordinates.argtypes = [
+            vp,
+            ul,
+            ul,
+            c_int,
+            c_int,
+            ctypes.POINTER(c_int),
+            ctypes.POINTER(c_int),
+            ctypes.POINTER(ul),
+        ]
         x.XGetGeometry.restype = c_int
-        x.XGetGeometry.argtypes = [vp, ul, ctypes.POINTER(ul), ctypes.POINTER(c_int), ctypes.POINTER(c_int), ctypes.POINTER(c_uint),
-                                   ctypes.POINTER(c_uint), ctypes.POINTER(c_uint), ctypes.POINTER(c_uint)]
+        x.XGetGeometry.argtypes = [
+            vp,
+            ul,
+            ctypes.POINTER(ul),
+            ctypes.POINTER(c_int),
+            ctypes.POINTER(c_int),
+            ctypes.POINTER(c_uint),
+            ctypes.POINTER(c_uint),
+            ctypes.POINTER(c_uint),
+            ctypes.POINTER(c_uint),
+        ]
         x.XQueryTree.restype = c_int
-        x.XQueryTree.argtypes = [vp, ul, ctypes.POINTER(ul), ctypes.POINTER(ul), ctypes.POINTER(vp), ctypes.POINTER(c_uint)]
+        x.XQueryTree.argtypes = [
+            vp,
+            ul,
+            ctypes.POINTER(ul),
+            ctypes.POINTER(ul),
+            ctypes.POINTER(vp),
+            ctypes.POINTER(c_uint),
+        ]
         x.XSetErrorHandler.restype, x.XSetErrorHandler.argtypes = vp, [vp]
         self.d = x.XOpenDisplay(None)
         if not self.d:
@@ -72,15 +127,17 @@ class X11Api:
         # one per process: errors of our own connection are ignored, every other one goes on to the handler before (Tk's).
         proto = ctypes.CFUNCTYPE(c_int, vp, vp)
         mine = self.d
-        before: list = [None]
+        before: list = []
 
         def on_error(dpy, event):
-            if dpy == mine or not before[0]:
+            if dpy == mine or not before:
                 return 0
             return before[0](dpy, event)
+
         self._on_error = proto(on_error)
         prev = x.XSetErrorHandler(self._on_error)
-        before[0] = proto(prev) if prev else None
+        if prev:
+            before.append(proto(prev))
         self.root_win = x.XDefaultRootWindow(self.d)
         self._atoms: dict[str, int] = {}
         self._tk_root = None
@@ -94,13 +151,25 @@ class X11Api:
         """A window property: a list of numbers (32-bit formats: WINDOW, CARDINAL, ATOM) or the bytes of a string; None if absent."""
         c = self.c
         typ, fmt, n, after, data = c.c_ulong(), c.c_int(), c.c_ulong(), c.c_ulong(), c.c_void_p()
-        ok = self.x.XGetWindowProperty(self.d, win, self.atom(name), 0, 4096, 0, 0, c.byref(typ), c.byref(fmt), c.byref(n),
-                                       c.byref(after), c.byref(data))
+        ok = self.x.XGetWindowProperty(
+            self.d,
+            win,
+            self.atom(name),
+            0,
+            4096,
+            0,
+            0,
+            c.byref(typ),
+            c.byref(fmt),
+            c.byref(n),
+            c.byref(after),
+            c.byref(data),
+        )
         if ok != 0 or not data.value:
             return None
         try:
-            if fmt.value == 32:          # Xlib hands 32-bit items over as C longs
-                return list(c.cast(data, c.POINTER(c.c_ulong))[:n.value])
+            if fmt.value == 32:  # Xlib hands 32-bit items over as C longs
+                return list(c.cast(data, c.POINTER(c.c_ulong))[: n.value])
             if fmt.value == 8:
                 return c.string_at(data, n.value)
             return None
@@ -131,9 +200,21 @@ class X11Api:
             try:
                 r = self.rect(w)
                 owner = self.owner_of(w)
-                out.append({"hwnd": int(w), "visible": True, "owner": owner, "title": self._title(w) or "?", "exstyle": 0,
-                            "exe": self._exe(w), "pid": self._pid(w), "rect": r, "class": "", "iconic": False,
-                            "area": max(0, r[2] - r[0]) * max(0, r[3] - r[1])})
+                out.append(
+                    {
+                        "hwnd": int(w),
+                        "visible": True,
+                        "owner": owner,
+                        "title": self._title(w) or "?",
+                        "exstyle": 0,
+                        "exe": self._exe(w),
+                        "pid": self._pid(w),
+                        "rect": r,
+                        "class": "",
+                        "iconic": False,
+                        "area": max(0, r[2] - r[0]) * max(0, r[3] - r[1]),
+                    }
+                )
             except Exception:
                 pass
         return out
@@ -171,6 +252,14 @@ class X11Api:
             self.x.XDeleteProperty(self.d, win, self.atom("WM_TRANSIENT_FOR"))
         self.x.XFlush(self.d)
 
+    def no_decorations(self, win: int) -> None:
+        """Asks the window manager for no frame or title bar around `win` (_MOTIF_WM_HINTS, decorations 0). Honoured by
+        Muffin, Mutter, KWin, Xfwm and Openbox, also under XWayland; a manager that ignores it keeps its title bar."""
+        hints = (self.c.c_ulong * 5)(*mwm_hints_no_decorations())
+        name = self.atom("_MOTIF_WM_HINTS")
+        self.x.XChangeProperty(self.d, win, name, name, 32, PROP_MODE_REPLACE, self.c.cast(hints, self.c.c_void_p), 5)
+        self.x.XFlush(self.d)
+
     def cursor(self) -> tuple[int, int]:
         x, y = self._pointer()[:2]
         return x, y
@@ -179,8 +268,17 @@ class X11Api:
         c = self.c
         r, ch = c.c_ulong(), c.c_ulong()
         rx, ry, wx, wy, mask = c.c_int(), c.c_int(), c.c_int(), c.c_int(), c.c_uint()
-        self.x.XQueryPointer(self.d, self.root_win, c.byref(r), c.byref(ch), c.byref(rx), c.byref(ry), c.byref(wx), c.byref(wy),
-                             c.byref(mask))
+        self.x.XQueryPointer(
+            self.d,
+            self.root_win,
+            c.byref(r),
+            c.byref(ch),
+            c.byref(rx),
+            c.byref(ry),
+            c.byref(wx),
+            c.byref(wy),
+            c.byref(mask),
+        )
         return rx.value, ry.value, mask.value
 
     def key_down(self, vk: int) -> bool:
@@ -197,7 +295,9 @@ class X11Api:
     def rect(self, win: int) -> tuple[int, int, int, int]:
         c = self.c
         r, gx, gy, w, h, bw, depth = c.c_ulong(), c.c_int(), c.c_int(), c.c_uint(), c.c_uint(), c.c_uint(), c.c_uint()
-        self.x.XGetGeometry(self.d, win, c.byref(r), c.byref(gx), c.byref(gy), c.byref(w), c.byref(h), c.byref(bw), c.byref(depth))
+        self.x.XGetGeometry(
+            self.d, win, c.byref(r), c.byref(gx), c.byref(gy), c.byref(w), c.byref(h), c.byref(bw), c.byref(depth)
+        )
         ax, ay, child = c.c_int(), c.c_int(), c.c_ulong()
         self.x.XTranslateCoordinates(self.d, win, self.root_win, 0, 0, c.byref(ax), c.byref(ay), c.byref(child))
         return frame_rect(ax.value, ay.value, w.value, h.value, self.prop(win, "_NET_FRAME_EXTENTS"))
@@ -231,3 +331,25 @@ def api():
                 made = None
         _API.append(made)
     return _API[0]
+
+
+def undecorate_on_map(root) -> bool:
+    """The main window without the window manager's title bar: the hint goes onto Tk's wrapper each time the root is
+    mapped (the wrapper exists only from the first map on; the window is still invisible then, gui._hide_until_placed).
+    False without X11, then the title bar stays and PxC keeps its own close button out."""
+    x11 = api()
+    if x11 is None:
+        return False
+
+    def on_map(e):
+        if e.widget is not root:
+            return
+        try:
+            top = x11.toplevel(root)
+            if top:
+                x11.no_decorations(top)
+        except (OSError, ctypes.ArgumentError) as err:  # the title bar simply stays
+            print(f"PxC: no undecorated window ({type(err).__name__}: {err})", file=sys.stderr)
+
+    root.bind("<Map>", on_map, add="+")
+    return True

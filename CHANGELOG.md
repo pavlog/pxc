@@ -6,6 +6,151 @@ entry here.
 
 ## [Unreleased]
 
+## [1.3.10] - 2026-12-20
+
+Kandinsky ImageSR works with the normal version of its ComfyUI add-on (0.2.2 or newer) instead of "nightly", and PxC explains it more clearly when the add-on does not load.
+
+### Updating from 1.3.9
+- **Installed with git:** press **Update now** in gear ▸ Other settings, then restart PxC.
+- **Installed from the ZIP:** download **Source code (zip)** below, open it, go into its folder `pxc-<version>` and copy
+  everything in it over your PxC folder (replace the files), then restart PxC. Your settings stay; the setup script
+  need not run again.
+- **Portable ZIP** (`pxc-1.3.10-windows-portable.zip`): copy what is in its folder `PxC` over your PxC folder. New
+  installs on Windows can take it too; it starts with its own, fresh settings.
+- **macOS (beta):** download `pxc-1.3.10-macos.zip` below and copy what is in its folder `pxc` over your PxC folder.
+- **Kandinsky ImageSR:** in ComfyUI Manager, press **Update** for `kandinsky-imagesr` (0.2.2 or newer), then restart
+  ComfyUI. If you installed "nightly", you can stay on it.
+
+### Fixed
+- Kandinsky ImageSR: PxC now asks for version 0.2.2 or newer of its ComfyUI add-on `kandinsky-imagesr` instead of "nightly"; the normal versions from 0.2.1 on load the model file PxC downloads. On 0.1.2: update the add-on in ComfyUI Manager, then restart ComfyUI.
+- Kandinsky ImageSR: a "PyInit__C" error when the add-on loads now gets a short message with the link to the add-on's troubleshooting steps.
+
+## [1.3.9] - 2026-12-18
+
+A list of every model file with its folder for your own model folders, no title bar on Linux, and a quicker message when ComfyUI is not running.
+
+### Updating from 1.3.8
+- **Installed with git:** press **Update now** in gear ▸ Other settings, then restart PxC.
+- **Installed from the ZIP:** download **Source code (zip)** below, open it, go into its folder `pxc-<version>` and copy
+  everything in it over your PxC folder (replace the files), then restart PxC. Your settings stay; the setup script
+  need not run again.
+- **Portable ZIP** (`pxc-1.3.9-windows-portable.zip`): copy what is in its folder `PxC` over your PxC folder. New
+  installs on Windows can take it too; it starts with its own, fresh settings.
+- **macOS (beta):** download `pxc-1.3.9-macos.zip` below and copy what is in its folder `pxc` over your PxC folder.
+
+### Added
+
+- [Model files and their folders](docs/models-map.md): every model file with its path inside ComfyUI, size and SHA-256 (also as plain text), and how to link files you keep elsewhere.
+
+### Changed
+
+- Linux: the PxC window has no title bar of its own any more, like on Windows and macOS; drag it by its header. `PCCOMFY_TITLEBAR=1` brings the title bar back.
+- When a new version is out, the blue dot is on the gear and also on "Other settings" in the settings window, where the update line is.
+
+### Fixed
+
+- Generate while ComfyUI is not running now says so at once ("No connection to ComfyUI …") instead of showing "Preparing" for a long time.
+- The progress bar stays empty while a run is prepared and grows only with the real steps; it no longer jumps to about a fifth right after Generate.
+
+## [1.3.8] - 2026-12-18
+
+Cut out can grow or shrink its area, Kandinsky ImageSR uses the FLUX.1 VAE you already have, PxC finds models in the folders of your own `extra_model_paths.yaml`, and many small fixes.
+
+### Updating from 1.3.7
+- **Installed with git:** press **Update now** in gear ▸ Other settings, then restart PxC.
+- **Installed from the ZIP:** download **Source code (zip)** below, open it, go into its folder `pxc-<version>` and copy
+  everything in it over your PxC folder (replace the files), then restart PxC. Your settings stay; the setup script
+  need not run again.
+- **Portable ZIP** (`pxc-1.3.8-windows-portable.zip`): copy what is in its folder `PxC` over your PxC folder. New
+  installs on Windows can take it too; it starts with its own, fresh settings.
+- **macOS (beta):** download `pxc-1.3.8-macos.zip` below and copy what is in its folder `pxc` over your PxC folder.
+
+### Added
+
+- Extra model folders: PxC also reads the extra_model_paths.yaml your ComfyUI is started with (`--extra-model-paths-config`), and gear ▸ Other settings ▸ "Extra model folders (yaml)" lets you choose one by hand. The line under it shows which files are in use.
+- Cut out: a "Grow" field with arrows at the bottom right makes the blue area wider (plus) or narrower (minus) by whole pixels; Refresh shows it, and Use as selection and Create layer with mask take the changed area. Works in every tab; grey while nothing is selected.
+- Choose a variant (Fill and Remove): click the shown variant again to hide it and see your picture as it was before the run.
+- Draw layout: drag the corner to make the window any size. The canvas keeps the shape of the picture and sits in the middle, with empty space beside or above and below it.
+- Kandinsky ImageSR uses the FLUX.1 VAE you already have (`ae.safetensors`): PxC makes Kandinsky's VAE from it, no second download. It is found by itself; gear ▸ Model Links ▸ Kandinsky ImageSR also lists it.
+
+### Changed
+
+- The Cut out symbol closes the Cut out window when it is open.
+- The icons are drawn as a font: sharp on a Mac with a Retina screen and at every display scaling.
+- Custom LoRAs: the list is in alphabetical order. The folder or file name no longer moves a LoRA to the top.
+- Other settings: while the ComfyUI address is another computer, the "Start ComfyUI" section shows one line instead of the start file: start ComfyUI on that computer.
+- Fill Selection always opens with an empty prompt field. The prompt you typed in another function waits and comes back there.
+- Typing @ in the prompt: the picture in PhotoCraft is now listed as "canvas".
+- Turbo (Qwen) and the size (MiniMax) now stand above the reference images instead of below them.
+- The description under the reference images takes two lines at most. Its tooltip shows all of it, and the copy icon copies it.
+- Describe on a reference image no longer writes into the prompt field. The description stands under the reference images; copy it into the prompt with the copy icon.
+- macOS: a Prompt Template in Fill Selection puts the cursor at the end of the sentence instead of selecting a word.
+- macOS: resizing a layout box shows the system's resize cursors, easy to see on the dark canvas.
+- Queue: the lines between the columns are one light grey line from the heading to the bottom.
+- Draw layout: the order and delete icons sit at the bottom of the box list, and the background row spans canvas and list, so both start on one line.
+- Draw layout: Opacity stays right after Load canvas as background, the box list is narrower, and the tags for the whole picture wrap and grow like the box fields. With no box chosen, the box fields are greyed out.
+- Show feather without a selection says what to do as a hint, no longer as a red error.
+
+### Fixed
+
+- Queue: the column lines below the heading no longer show the resize arrows for a moment.
+- Draw layout: a box description typed with Enter no longer leaves an empty row in the box list.
+- Small windows: the title keeps its distance from the ✕, and the grey buttons have no border line now.
+- Save prompt opens in front of the settings window and stays there.
+- The file list of the chain symbol in Model Links is only as high as its files; one file no longer stands in a tall empty list.
+- Kandinsky ImageSR: when only its VAE is missing and you have ae.safetensors, the blue button says "Use ae.safetensors" instead of "Download missing files · 0 MB".
+- Trigger words from LoRA Manager: an instruction with a colon, such as "Next Scene:", goes in front of the prompt, where the LoRA expects it. After a full stop the next word follows a space instead of ", ".
+
+## [1.3.7] - 2026-12-17
+
+A fix for macOS: Fill Selection and Remove Selection with several variants no longer hang at "Waiting for results…".
+
+### Updating from 1.3.6
+- **Installed with git:** press **Update now** in gear ▸ Other settings, then restart PxC.
+- **Installed from the ZIP:** download **Source code (zip)** below, open it, go into its folder `pxc-<version>` and copy
+  everything in it over your PxC folder (replace the files), then restart PxC. Your settings stay; the setup script
+  need not run again.
+- **Portable ZIP** (`pxc-1.3.7-windows-portable.zip`): copy what is in its folder `PxC` over your PxC folder. New
+  installs on Windows can take it too; it starts with its own, fresh settings.
+- **macOS (beta):** download `pxc-1.3.7-macos.zip` below and copy what is in its folder `pxc` over your PxC folder.
+
+### Fixed
+- macOS: Fill and Remove with several variants (×2, ×3) stayed at "Waiting for results…"; the window to choose a variant
+  opens now, without stray lines through the pictures.
+- An error while a result arrives no longer leaves the PxC window hanging.
+
+## [1.3.6] - 2026-12-16
+
+Fill Selection gets Prompt Templates, ready sentences for typical edits. Kandinsky ImageSR also works with ComfyUI on
+another computer and says what to do when its node pack is too old, and MiniMax H3 Image gets "Enhance my Prompt with
+LLM" back in Text to Image and Edit image.
+
+### Updating from 1.3.5
+
+- **Installed with git:** press **Update now** in gear ▸ Other settings, then restart PxC.
+- **Installed from the ZIP:** download **Source code (zip)** below, open it, go into its folder `pxc-<version>` and copy
+  everything in it over your PxC folder (replace the files), then restart PxC. Your settings stay; the setup script
+  need not run again.
+- **Portable ZIP** (`pxc-1.3.6-windows-portable.zip`): copy what is in its folder `PxC` over your PxC folder. New
+  installs on Windows can take it too; it starts with its own, fresh settings.
+- **macOS (beta):** download `pxc-1.3.6-macos.zip` below and copy what is in its folder `pxc` over your PxC folder.
+
+### Added
+
+- Prompt Templates in Fill Selection: ready sentences for typical edits, one list for "Add something new" and one for "Edit what's there", with and without a reference image. The first word to replace is already selected.
+- Kandinsky ImageSR also works with ComfyUI on another computer in your network. The model files, with the folder `kandinsky-sr-bundle`, must be on that computer.
+- MiniMax H3 Image: "Enhance my Prompt with LLM" is back in Text to Image and Edit image (off at first). Its text model no longer thinks before it writes, so it takes a few seconds and no longer runs out of room.
+
+### Changed
+
+- A missing ComfyUI node pack now stands in a box at the top of the model's page in the settings and is named together with missing files; the install pages say which models need one.
+- Ideogram 4.6, Fill Selection "Edit what's there": "Enable Magic Prompt" can now be unticked (on at every start).
+
+### Fixed
+
+- Kandinsky ImageSR: a node pack too old for the model file (ComfyUI Manager's version 0.1.2) is now named, with the way out: switch kandinsky-imagesr to version nightly.
+- Deleting or replacing a custom prompt asks in a PxC window instead of a Windows box. The Save prompt window has buttons of the usual size.
+
 
 ## [1.3.5] - 2026-12-15
 
