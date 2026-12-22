@@ -8,6 +8,7 @@ automatic start at PxC's opening is off by default.
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -127,6 +128,8 @@ from pccomfy import ui_other_settings as uo  # noqa: E402
 
 
 class _Row(uo.OtherSettingsMixin):
+    comfy = SimpleNamespace(url="http://127.0.0.1:8188")            # the row shows only for a local address
+
     def _px(self, v):
         return v
 
