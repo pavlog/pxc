@@ -25,12 +25,13 @@ Many test rounds went into PxC, written with the help of Claude Code. Coming fro
 
 ## Coming next
 
-- **Better Remove with Qwen Image 2.1:** with an optional remove LoRA, Remove runs in 8 steps and removes more cleanly.
-- **Ideogram 4.6:** Sketch to image and Scribble on photo are new, and Remove is improved.
-- **Replace Background** (Ideogram 4.6): a new background behind your subject, as two layers with an editable mask.
-- **Vary Image** (Ideogram 4.6 and Qwen Image 2.1): variations of your picture with one click.
-- **Upscale with Ideogram 4.6** for small, blurry or compressed pictures.
-- **True colors** for photos in Adobe RGB and Display P3.
+- ★ **Vary Image:** variations of your picture with one click, with eight models.
+- ★ **Replace Background** (Ideogram 4.6): a new background behind your subject, as two layers with an editable mask.
+- ★ **Kandinsky ImageSR without an add-on:** it runs on ComfyUI's own nodes (ComfyUI 0.50 or newer).
+- **Ideogram 4.6:** Upscale for small, blurry or compressed pictures, Sketch to image, Scribble on photo, a more reliable Remove and a Resolution slider.
+- **More natural skin when upscaling:** the Mix Source/New slider moves to the main window with Kandinsky ImageSR and Flux 3.
+- **Better Remove with Qwen Image 2.1**, with an optional remove LoRA.
+- **True colors** for photos in Adobe RGB, Display P3 and ProPhoto RGB.
 
 ## New in 1.3.6
 
@@ -120,7 +121,7 @@ Bug fixes and all older versions: [Changelog](CHANGELOG.md).
   - Krea 2 Turbo
   - Z-Image Turbo
   - Kandinsky ImageSR 2.0
-  - your own model files (experimental, some checkpoints may not work): SD 1.5, SDXL, Pony, Illustrious, NoobAI, SD 3.5, Flux 1, Chroma, Anima
+  - [your own model files](docs/usage-tips.md#your-models) (experimental, some checkpoints may not work): SD 1.5, SDXL, Pony, Illustrious, NoobAI, SD 3.5, Flux 1, Chroma, Anima
 
   Not every model offers every function: see [which model offers which function](docs/usage-tips.md#which-model-offers-which-function).
 - **Eight generation modes** (what each does, with tips: [Functions at a glance](docs/usage-tips.md#functions-at-a-glance)):
