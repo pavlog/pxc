@@ -5,7 +5,7 @@
 You pick a **function** at the top, type a prompt and press **Generate**. PxC sends the picture (or the selection)
 to ComfyUI and puts the result back into PhotoCraft as a new layer in a group, with a soft layer mask where that makes sense.
 
-On this page: [General tips](#general-tips) · [Functions at a glance](#functions-at-a-glance) (every function and mode with its tips) · [Which model offers which function](#which-model-offers-which-function) · [Your models](#your-models) · [Model files](#model-files) · [More features](#more-features) · [Shortcuts](#shortcuts)
+On this page: [General tips](#general-tips) · [Which model offers which function](#which-model-offers-which-function) · [Model files](#model-files) · [Your models](#your-models) · [Functions at a glance](#functions-at-a-glance) (every function and mode with its tips) · [More features](#more-features) · [Shortcuts](#shortcuts)
 
 ## General tips
 
@@ -16,6 +16,47 @@ On this page: [General tips](#general-tips) · [Functions at a glance](#function
 - **Not happy with the result?** Press Generate again before you rewrite the prompt: with the seed at -1 (random) every run gives a new result. Then try another model; each has its own strengths.
 - **Results are layers.** Your picture stays untouched below. Where the result has a layer mask, paint on it to bring back parts of your original.
 - **The first run with a model takes longer**, because ComfyUI loads it first.
+
+## Which model offers which function
+
+Not every model offers every function or mode: Krea, for example, only does Text to Image. Every function and model starts with its tested settings; change them under Advanced settings if you like.
+
+| | Flux 3 | Flux 2 | Qwen Image 2.1 | Fibo | Krea 2 | MOSS | MiniMax | Z-Image | Ideogram 4 | Ideogram 4.6 | Kandinsky |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| Text to Image | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | |
+| Layout to Image (draw boxes) | ✓ | | | | | ✓ | | | ✓ | ✓ | |
+| Fill Selection | ✓ | ✓ | ✓ | ✓ | | | ✓ | | | ✓ | |
+| Upscale (new file) | ✓ | ✓ | ✓ | ✓ | | | | | | | ✓ |
+| Refine Image (same size) | ✓ | ✓ | ✓ | ✓ | | | ✓ | | | | ✓ |
+| Edit › Edit image | ✓ | ✓ | ✓ | ✓ | | | ✓ | | | ✓ | |
+| Edit › Multi image edit (experimental) | ✓ | ✓ | ✓ | | | | ✓ | | | ✓ | |
+| Edit › Sketch to image | ✓ | ✓ | ✓ | ✓ | | | ✓ | | | | |
+| Edit › Scribble on photo | ✓ | ✓ | ✓ | ✓ | | | ✓ | | | | |
+| Edit › Scribble with reference | ✓ | ✓ | ✓ | | | | | | | | |
+| Remove Selection | ✓ | ✓ | ✓ | ✓ | | | | | | ✓ | |
+| Expand Image | ✓ | ✓ | ✓ | ✓ | | | ✓ | | | ✓ | |
+
+## Model files
+
+- **Download missing files** (gear window ▸ the model) gets each model as one pack, every file in the right ComfyUI folder. The lists for downloading by hand are on [Model downloads](model-downloads.md).
+- Already have a model? Pick your own file in the gear window ▸ Model Links: bf16, fp8, nvfp4, or GGUF with [ComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF).
+- Keep your models in a shared folder or under other names? **Link** picks the file; for symlinks, the live preview decoders and the Kandinsky bundle folder see [Model files and their folders](models-map.md) (every path, size and SHA-256, also as [plain text](models-map.txt)).
+- Seven other versions (Qwen Image 2.1 Turbo, MOSS Image Base, Kromoss, Fibo 2.0 Dev, Krea 2 Turbo fp8, MiniMax H3 w4a8, Z-Image Base) are recognised and run with their model-card settings.
+- **Hide this model** is for models you do not use; **Check files** (Model Links ▸ ⋯) finds damaged downloads.
+
+<a id="your-models"></a>
+
+### Your models
+
+You can also use your own model files, for **Text to Image** only: SD 1.5, SDXL, Pony, Illustrious, NoobAI, SD 3.5, Flux 1, Chroma, Anima. This is experimental, some files may not work.
+
+- **Add a file:** put it into ComfyUI's `checkpoints` or `diffusion_models` folder and restart ComfyUI. PxC recognises its type by itself; if it is not in the list, press **Find models** (gear window ▸ Your models).
+- **Pick the right preset** there: PxC guesses it from the file name. For Turbo, Lightning and other fast SDXL files choose "SDXL · Fast (few steps)". Do pictures look burnt, grey or unfinished? Compare steps and CFG with the model's page, then try another preset.
+- **A warning sign** at a file names what is missing, mostly a text encoder or VAE the file does not bring along.
+- **Grey pictures from an SDXL file?** Set **Prediction** to v-prediction in the Advanced settings.
+- **Negative prompt:** it only works with a CFG above 1, so not with most fast models.
+- **Picture size:** SD 1.5 and SDXL draw small pictures (SD 1.5 up to 768 px per side, SDXL about 1 megapixel), and PxC scales them to your canvas. So use a canvas of about that size, and avoid very wide or tall ones: they get stretched. For a larger picture, tick **Hires fix** (SDXL only, in the Advanced settings): it opens as a new document.
+- Each file keeps its own settings, negative prompt and custom LoRAs.
 
 ## Functions at a glance
 
@@ -137,47 +178,6 @@ Five modes in a list.
 - **Mix Source/New:** lower keeps more of your original picture, higher is sharper.
 - **People:** a lower value keeps skin and wrinkles natural.
 - **Buildings and landscapes:** a higher value gives more sharpness.
-
-## Which model offers which function
-
-Not every model offers every function or mode: Krea, for example, only does Text to Image. Every function and model starts with its tested settings; change them under Advanced settings if you like.
-
-| | Flux 3 | Flux 2 | Qwen Image 2.1 | Fibo | Krea 2 | MOSS | MiniMax | Z-Image | Ideogram 4 | Ideogram 4.6 | Kandinsky |
-|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
-| Text to Image | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | |
-| Layout to Image (draw boxes) | ✓ | | | | | ✓ | | | ✓ | ✓ | |
-| Fill Selection | ✓ | ✓ | ✓ | ✓ | | | ✓ | | | ✓ | |
-| Upscale (new file) | ✓ | ✓ | ✓ | ✓ | | | | | | | ✓ |
-| Refine Image (same size) | ✓ | ✓ | ✓ | ✓ | | | ✓ | | | | ✓ |
-| Edit › Edit image | ✓ | ✓ | ✓ | ✓ | | | ✓ | | | ✓ | |
-| Edit › Multi image edit (experimental) | ✓ | ✓ | ✓ | | | | ✓ | | | ✓ | |
-| Edit › Sketch to image | ✓ | ✓ | ✓ | ✓ | | | ✓ | | | | |
-| Edit › Scribble on photo | ✓ | ✓ | ✓ | ✓ | | | ✓ | | | | |
-| Edit › Scribble with reference | ✓ | ✓ | ✓ | | | | | | | | |
-| Remove Selection | ✓ | ✓ | ✓ | ✓ | | | | | | ✓ | |
-| Expand Image | ✓ | ✓ | ✓ | ✓ | | | ✓ | | | ✓ | |
-
-<a id="your-models"></a>
-
-### Your models
-
-You can also use your own model files, for **Text to Image** only: SD 1.5, SDXL, Pony, Illustrious, NoobAI, SD 3.5, Flux 1, Chroma, Anima. This is experimental, some files may not work.
-
-- **Add a file:** put it into ComfyUI's `checkpoints` or `diffusion_models` folder and restart ComfyUI. PxC recognises its type by itself; if it is not in the list, press **Find models** (gear window ▸ Your models).
-- **Pick the right preset** there: PxC guesses it from the file name. For Turbo, Lightning and other fast SDXL files choose "SDXL · Fast (few steps)". Do pictures look burnt, grey or unfinished? Compare steps and CFG with the model's page, then try another preset.
-- **A warning sign** at a file names what is missing, mostly a text encoder or VAE the file does not bring along.
-- **Grey pictures from an SDXL file?** Set **Prediction** to v-prediction in the Advanced settings.
-- **Negative prompt:** it only works with a CFG above 1, so not with most fast models.
-- **Picture size:** SD 1.5 and SDXL draw small pictures (SD 1.5 up to 768 px per side, SDXL about 1 megapixel), and PxC scales them to your canvas. So use a canvas of about that size, and avoid very wide or tall ones: they get stretched. For a larger picture, tick **Hires fix** (SDXL only, in the Advanced settings): it opens as a new document.
-- Each file keeps its own settings, negative prompt and custom LoRAs.
-
-## Model files
-
-- **Download missing files** (gear window ▸ the model) gets each model as one pack, every file in the right ComfyUI folder. The lists for downloading by hand are on [Model downloads](model-downloads.md).
-- Already have a model? Pick your own file in the gear window ▸ Model Links: bf16, fp8, nvfp4, or GGUF with [ComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF).
-- Keep your models in a shared folder or under other names? **Link** picks the file; for symlinks, the live preview decoders and the Kandinsky bundle folder see [Model files and their folders](models-map.md) (every path, size and SHA-256, also as [plain text](models-map.txt)).
-- Seven other versions (Qwen Image 2.1 Turbo, MOSS Image Base, Kromoss, Fibo 2.0 Dev, Krea 2 Turbo fp8, MiniMax H3 w4a8, Z-Image Base) are recognised and run with their model-card settings.
-- **Hide this model** is for models you do not use; **Check files** (Model Links ▸ ⋯) finds damaged downloads.
 
 ## More features
 
