@@ -1,3 +1,6 @@
+> [!WARNING]
+> **PxC does not start with PhotoCraft 0.25 on Windows?** Close PhotoCraft, delete the file `data\photocraft.token` in your PxC folder and start PxC again. PxC 1.4.0 will fix this.
+
 <div align="center">
 
 <h1><img src="readme-images/logo.png" alt="PxC" width="418"></h1>
