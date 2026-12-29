@@ -6,11 +6,38 @@ import os
 import re
 import tkinter.font as tkfont
 
-from .gui_common import *  # noqa: F401,F403
+from .gui_common import (
+    ACCENT,
+    ACCENT_TEXT,
+    BG,
+    CHIP_PAD_X,
+    DISABLED,
+    DONE_GREEN,
+    ERROR,
+    ERROR_TEXT,
+    FG,
+    FIELD_BG,
+    HINT_TEXT,
+    ICON_FONTS_ADDED,
+    MIN_W,
+    MUTED,
+    NA_RED,
+    ON_ACCENT,
+    PANEL,
+    PICK_PAD_X,
+    PROMPT_PADX,
+    PROMPT_PADY,
+    WINDOW_BORDER,
+    font,
+    idle,
+    set_font_scaling,
+    tk,
+    ttk,
+)
 from .gui_common import __all__ as _ALL  # noqa: F401
 from PIL import Image
 
-from . import config as cfgmod, hostos, icons, spacing, textkeys, uiscale
+from . import config as cfgmod, exactfont, hostos, icons, spacing, textkeys, uiscale
 from .popmenu import PopMenu, glyph as menu_glyph
 
 ICON_PX = 20  # the window's button icons (vector, icons.py) before the display scaling; the slot icons have their own (19, refslots.py)
@@ -38,6 +65,7 @@ def flat_edge_map(states: list) -> dict:
     return {k: list(states) for k in ("background", "bordercolor", "lightcolor", "darkcolor")}
 
 
+ACCENT_OFF_TEXT = "#e4e4e4"  # text of a greyed-out blue button, at least 4.5 : 1 on its grey-blue face
 HINT_ICON_PX = 14  # the info icon in front of the tip under the prompt: about one text line high
 HINT_TEXT_DROP = 1  # px (before the display scaling) the first line of the tip is lower than the top of its icon, so the text sits level with the icon (user 13.11.: 3 px, then 2 px back up)
 ICON_TEXT_SPACE = 4  # screen px ttk itself leaves between a picture and its text (compound="left", not scaled)
@@ -50,13 +78,12 @@ def base_style(style) -> str:
     return rest if dot and head[:1] in ("G", "T") and head[1:2].isdigit() else s
 
 
-FN_GAP = 8  # room between a function symbol and its text (ttk has no gap option: the symbol gets it on its right)
+FN_GAP = 3  # room between a function symbol and its text (ttk has no gap option: the symbol gets it on its right)
 SPIN_PX = 17  # the arrows of the spin boxes: 19 before, 10 % smaller (user 12.11.); now small filled triangles, no lines; cut flat, so the field keeps its height
 SPIN_ARROW = "#ffffff"  # the spin box arrows: full white (user 12.11.), blue under the mouse like before
 SPIN_GAP = 3  # px between the up and the down chevron (user 30.10.: 2 to 3)
 CHECK_PX = 14.4  # the checkbox square: 90 % of PhotoCraft's 16 (measured from docs/design/photocraft-checkbox.png at 150 %; user 8.11.): 14 px at 100 %, 22 at 150 %
-CHECK_GAP = 6  # room between the checkbox and its text
-CHECK_GAP_TIGHT = 2  # "Reroll every run": 4 px closer to its text (user 9.12.)
+CHECK_GAP = 4  # room between the checkbox and its text, the same for every tick box
 
 
 def stack_height(root) -> int:
@@ -256,6 +283,7 @@ class ThemeMixin:
             s.configure(f"{name}.TLabel", foreground=colour, font=font(9))
         s.configure("Badge.TLabel", background=ERROR, foreground="white", font=font(10, bold=True))
         s.configure("Error.TLabel", foreground=ERROR_TEXT)
+        s.configure("Todo.TLabel", foreground=HINT_TEXT)  # asks for something, no error: as the tip under the prompt
         s.configure("TLabelframe", background=BG, bordercolor="#454545")
         s.configure("TLabelframe.Label", background=BG, foreground=MUTED)
         s.configure("TRadiobutton", background=BG, foreground=FG)
@@ -461,7 +489,13 @@ class ThemeMixin:
         # the function chip and the model chip of the head (user 20.11.): grey like the function buttons were, the text as big
         # as Generate, left-aligned; the arrow comes with the text (gui_modes._pick_text)
         s.configure(
-            "Pick.TButton", background=PANEL, foreground=FG, padding=(PICK_PAD_X, 4), anchor="w", width=0, font=font(10)
+            "Pick.TButton",
+            background=PANEL,
+            foreground=FG,
+            padding=(PICK_PAD_X, 4, 1, 4),
+            anchor="w",
+            width=0,
+            font=font(10),
         )
         s.map(
             "Pick.TButton", background=[("disabled", PANEL), ("active", "#5f5f5f")], foreground=[("disabled", DISABLED)]
@@ -469,7 +503,12 @@ class ThemeMixin:
         s.configure(
             "Accent.TButton", background=ACCENT, foreground=ON_ACCENT, font=font(10, bold=True), **flat_edge(ACCENT)
         )
-        s.map("Accent.TButton", **flat_edge_map([("active", "#5ba3f5"), ("disabled", "#5a6678")]))
+        s.map(
+            "Accent.TButton",
+            # the general grey is unreadable here, and the button text says why it is off ("Type a prompt first")
+            foreground=[("disabled", ACCENT_OFF_TEXT)],
+            **flat_edge_map([("active", "#5ba3f5"), ("disabled", "#5a6678")]),
+        )
         # Generate while it stops the run (user 20.11.): grey like the other buttons, the text as big and bold as Generate's
         s.configure("GoStop.TButton", font=font(10, bold=True))
         # the bin inside the prompt field (P5, 10.11.): flat like Link.TButton, on the field's colour
@@ -697,51 +736,54 @@ class ThemeMixin:
                 "off-grey": (BG, "#6e6e6e", None),
                 "on-grey": ("#5a6678", "#5a6678", "#a8a8a8"),
             }
-            self._check_imgs = {}  # Tk drops an image Python no longer holds
-            for prefix, gap in (("", CHECK_GAP), ("Tight.", CHECK_GAP_TIGHT)):
-                imgs = {}
-                for (
-                    k,
-                    v,
-                ) in looks.items():  # the gap to the text is part of the picture (an image element ignores padding)
-                    wide = Image.new("RGBA", (px + self._px(gap), px), (0, 0, 0, 0))
-                    wide.paste(icons.checkbox(*v, px), (0, 0))
-                    imgs[k] = icons.photo(self.root, None, "", px, image=wide)
-                self._check_imgs[prefix] = imgs
-                el = f"PC.{prefix}Checkbutton.indicator"
-                if el not in s.element_names():
-                    s.element_create(
-                        el,
-                        "image",
-                        imgs["off"],
-                        ("disabled", "selected", imgs["on-grey"]),
-                        ("disabled", imgs["off-grey"]),
-                        ("selected", imgs["on"]),
-                        ("active", imgs["off-hover"]),
-                        sticky="",
-                    )
-                s.layout(
-                    f"{prefix}TCheckbutton",
-                    [
-                        (
-                            "Checkbutton.padding",
-                            {
-                                "sticky": "nswe",
-                                "children": [
-                                    (el, {"side": "left", "sticky": ""}),
-                                    (
-                                        "Checkbutton.focus",
-                                        {
-                                            "side": "left",
-                                            "sticky": "w",
-                                            "children": [("Checkbutton.label", {"sticky": "nswe"})],
-                                        },
-                                    ),
-                                ],
-                            },
-                        )
-                    ],
+            imgs = {}
+            for (
+                k,
+                v,
+            ) in looks.items():  # the gap to the text is part of the picture (an image element ignores padding)
+                wide = Image.new("RGBA", (px + self._px(CHECK_GAP), px), (0, 0, 0, 0))
+                wide.paste(icons.checkbox(*v, px), (0, 0))
+                imgs[k] = icons.photo(self.root, None, "", px, image=wide)
+            self._check_imgs = imgs  # Tk drops an image Python no longer holds
+            el = "PC.Checkbutton.indicator"
+            if el not in s.element_names():
+                s.element_create(
+                    el,
+                    "image",
+                    imgs["off"],
+                    ("disabled", "selected", imgs["on-grey"]),
+                    ("disabled", imgs["off-grey"]),
+                    ("selected", imgs["on"]),
+                    ("active", imgs["off-hover"]),
+                    sticky="",
                 )
+            # a tick box without a text (the LoRA rows): no room for an empty label, so the same gap to what follows
+            s.layout(
+                "Bare.TCheckbutton",
+                [("Checkbutton.padding", {"sticky": "nswe", "children": [(el, {"side": "left", "sticky": ""})]})],
+            )
+            s.layout(
+                "TCheckbutton",
+                [
+                    (
+                        "Checkbutton.padding",
+                        {
+                            "sticky": "nswe",
+                            "children": [
+                                (el, {"side": "left", "sticky": ""}),
+                                (
+                                    "Checkbutton.focus",
+                                    {
+                                        "side": "left",
+                                        "sticky": "w",
+                                        "children": [("Checkbutton.label", {"sticky": "nswe"})],
+                                    },
+                                ),
+                            ],
+                        },
+                    )
+                ],
+            )
         except Exception:
             pass
 
@@ -916,7 +958,8 @@ class ThemeMixin:
     def _text_px(self, style: str) -> tuple[float, object]:
         """The pixel size of a ttk style's font and its size as Tk was given it (negative: pixels, positive: points)."""
         spec = ttk.Style(self.root).lookup(style, "font") or "TkDefaultFont"
-        size = int(tkfont.Font(root=self.root, font=spec).actual("size"))
+        # not Font.actual: its size is wrong on X11 once tk scaling was changed
+        size = int(exactfont.make(spec, self.root).cget("size"))
         px = -size if size < 0 else size * self.root.winfo_fpixels("1p")
         return float(px), size
 
@@ -1095,7 +1138,7 @@ class ThemeMixin:
     def _apply_linux_scale(self) -> None:
         """Sets Tk's scaling; fonts (in points) and ``self.ui`` follow. Linux (uiscale.py): Tk often reports 96 dpi on a scaled
         display, so the first source that names a scale is used. macOS (M2): Tk starts at 72 dpi in points, which made the
-        window three quarters of the Windows size; it is set to 96 dpi times the user's choice, fonts in pixels. Windows
+        window three quarters of the Windows size; fonts and self.ui are set to 96 dpi times the user's choice. Windows
         follows its display by itself: only the user's own choice (PCCOMFY_SCALE, Other settings > Interface scale) is applied, relative to the display's scale (100 % = as
         Windows says, 120 % = a fifth bigger), "Auto" changes nothing. Nothing found: Tk's own
         value stays. ``self._own_scale`` is that choice (it may be below 100 %)."""
@@ -1115,7 +1158,10 @@ class ThemeMixin:
                 )  # relative to Windows' own display scale: 120 % = 20 % bigger than Auto
             if scale:
                 start = float(self.root.tk.call("tk", "scaling"))
-                self.root.tk.call("tk", "scaling", uiscale.tk_scaling(scale))
+                if uiscale.sets_tk_scaling(hostos.IS_MAC):
+                    self.root.tk.call("tk", "scaling", uiscale.tk_scaling(scale))
+                else:
+                    self._mac_scale = scale  # self.ui: winfo_fpixels does not know it
                 now = float(self.root.tk.call("tk", "scaling"))
                 set_font_scaling(
                     uiscale.font_px_per_pt(now, start, scale, hostos.IS_LINUX, hostos.IS_MAC)

@@ -14,10 +14,21 @@ import threading
 import tkinter as tk
 from tkinter import ttk
 
-from .gui_common import *  # noqa: F401,F403
+from .gui_common import (
+    ACCENT,
+    BG,
+    FG,
+    HINT_TEXT,
+    MUTED,
+    Tooltip,
+    cfgmod,
+    corner_grip,
+    font,
+)
 from .gui_common import __all__ as _ALL  # noqa: F401
 from PIL import ImageTk
 
+from . import colorprofile
 from .gui_theme import SMALL_ICON_PX
 
 CHOICE_MODES = ("inpaint", "remove")  # the functions whose variants wait for this window
@@ -124,10 +135,10 @@ class VariantChoiceMixin:
         """All variants of the run are done: the window with one picture each (no layer placed yet)."""
         self._choice_settle()
         items = self.bridge.variant_items()
-        if len(items) < 2:
+        if not items:  # one alone: the run was stopped while a dialog was open in PhotoCraft
             return
-        win, body = self._small_window(CHOICE_TITLE, self._choice_close, at="settings")
-        win.withdraw()  # shown once the variants are in PhotoCraft; until then the overlay over PxC (user 8.12.)
+        # shown once the variants are in PhotoCraft; until then the overlay over PxC (user 8.12.)
+        win, body = self._small_window(CHOICE_TITLE, self._choice_close, at="settings", hidden=True)
         self._choice_win = win
         self._choice_wait_show()
         self._choice_busy = False
@@ -138,6 +149,7 @@ class VariantChoiceMixin:
         for it in items:
             im = it["im"].convert("RGB").copy()
             im.thumbnail((self._px(CHOICE_THUMB_MAX), self._px(CHOICE_THUMB_MAX)))
+            im = colorprofile.for_model(im)  # the screen shows sRGB
             self._choice_src.append(im)
         bar = getattr(win, "_pcc_bar", None)
         if bar is not None:  # the view switch left of ✕ (user 10.12.)
@@ -338,19 +350,36 @@ class VariantChoiceMixin:
 
         def work():
             try:
-                job()
+                with self._choice_patient():
+                    job()
                 self.events.put(("choice-shown", (k, "")))
             except Exception as e:  # PhotoCraft gone, document closed …: said in the window, the window stays
                 self.events.put(("choice-shown", (k, str(e) or type(e).__name__)))
 
         threading.Thread(target=work, daemon=True).start()
 
+    def _choice_patient(self):
+        """For a thread of this window: an open dialog in PhotoCraft makes its job wait, and the window says so."""
+        return self.bridge.patient_placing(
+            lambda _f, msg, **_kw: self.events.put(("choice-wait", msg)), stop=threading.Event()
+        )
+
+    def _choice_waits(self, text: str):
+        """PhotoCraft has a dialog open: what to do, on the overlay and in the variant window."""
+        ov = getattr(self, "_choice_overlay", None)
+        if ov is not None:
+            wrap = max(200, self.root.winfo_width() - self._px(40))
+            self._choice_wait_label.configure(text=text, wraplength=wrap, fg=HINT_TEXT)
+        if self._alive(getattr(self, "_choice_win", None)):
+            self.v_choice_note.set(text)
+
     def _choice_wait_show(self):
         """The overlay over the PxC window: "Waiting for results…" while the variants are placed in PhotoCraft."""
         self._choice_wait_hide()
         ov = self._choice_overlay = tk.Frame(self.root, bg=BG)
         ov.place(x=0, y=0, relwidth=1, relheight=1)
-        tk.Label(ov, text=CHOICE_WAITING, bg=BG, fg=FG, font=font(12)).place(relx=0.5, rely=0.5, anchor="center")
+        label = self._choice_wait_label = tk.Label(ov, text=CHOICE_WAITING, bg=BG, fg=FG, font=font(12))
+        label.place(relx=0.5, rely=0.5, anchor="center")
         ov.lift()
 
     def _choice_wait_hide(self):
@@ -407,7 +436,9 @@ class VariantChoiceMixin:
         k = self.bridge.variant_shown()
         name = self.bridge.variant_items()[k]["name"]
         layer = self.bridge.variant_apply()
-        threading.Thread(target=self._choice_tidy_quiet, daemon=True).start()  # the other variants' hidden layers
+        threading.Thread(
+            target=self._choice_quietly, args=(self._choice_tidy_quiet,), daemon=True
+        ).start()  # the other variants' hidden layers
         mode = getattr(self, "_choice_mode", "inpaint")
         if layer is not None:
             self._undo_new_run(mode, {"doc": getattr(self, "_choice_doc", ""), "layer": layer, "name": name})
@@ -429,7 +460,9 @@ class VariantChoiceMixin:
 
         def work():
             try:
-                self.events.put(("choice-kept", (n, self.bridge.variant_keep_all(), "")))
+                with self._choice_patient():
+                    layer = self.bridge.variant_keep_all()
+                self.events.put(("choice-kept", (n, layer, "")))
             except Exception as e:
                 self.events.put(("choice-kept", (n, None, str(e) or type(e).__name__)))
 
@@ -456,8 +489,13 @@ class VariantChoiceMixin:
         """✕ / Escape / Discard all: no variant wanted; the shown one is taken away again (in a thread, PhotoCraft)."""
         if getattr(self, "_choice_busy", False):
             return
-        threading.Thread(target=self._choice_discard_quiet, daemon=True).start()
+        threading.Thread(target=self._choice_quietly, args=(self._choice_discard_quiet,), daemon=True).start()
         self._choice_end()
+
+    def _choice_quietly(self, job):
+        """Thread of Apply and Discard all: with a dialog open in PhotoCraft the clean-up waits."""
+        with self._choice_patient():
+            job()
 
     def _choice_discard_quiet(self):
         try:

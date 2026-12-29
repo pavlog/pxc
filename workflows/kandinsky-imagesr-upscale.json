@@ -9,39 +9,204 @@
   }
  },
  "2": {
-  "class_type": "LoadKandinskyImageSR",
+  "class_type": "UNETLoader",
   "inputs": {
-   "model": "kandinsky-sr-bundle",
-   "transformer_weights": "Kandinsky-ImageSR-2.0-INT8-ConvRot.safetensors",
-   "compile_vae_decoder": false
+   "unet_name": "Kandinsky-ImageSR-2.0-W4A8-ConvRot.safetensors",
+   "weight_dtype": "default"
   },
   "_meta": {
-   "title": "Load Kandinsky ImageSR 2.0 (PxC puts the full paths in)"
+   "title": "Kandinsky ImageSR 2.0"
   }
  },
  "3": {
-  "class_type": "KandinskyImageSRUpscale",
+  "class_type": "VAELoader",
   "inputs": {
-   "imagesr_model": [
-    "2",
-    0
-   ],
+   "vae_name": "ae.safetensors"
+  },
+  "_meta": {
+   "title": "FLUX.1 VAE"
+  }
+ },
+ "4": {
+  "class_type": "ConditioningEmpty",
+  "inputs": {},
+  "_meta": {
+   "title": "No prompt"
+  }
+ },
+ "5": {
+  "class_type": "ImageScale",
+  "inputs": {
    "image": [
     "1",
     0
    ],
-   "scale": "x2",
-   "creativity": 4
+   "upscale_method": "bicubic",
+   "width": 2048,
+   "height": 2048,
+   "crop": "disabled"
   },
   "_meta": {
-   "title": "pc:upscale Kandinsky ImageSR 2.0"
+   "title": "pc:upscale To the size of the result",
+   "pc_role": "enlarge"
   }
  },
- "4": {
+ "6": {
+  "class_type": "SplitImageToTileList",
+  "inputs": {
+   "image": [
+    "5",
+    0
+   ],
+   "tile_width": 1024,
+   "tile_height": 1024,
+   "overlap": 256
+  },
+  "_meta": {
+   "title": "Split Image into Tiles"
+  }
+ },
+ "7": {
+  "class_type": "VAEEncode",
+  "inputs": {
+   "pixels": [
+    "6",
+    0
+   ],
+   "vae": [
+    "3",
+    0
+   ]
+  },
+  "_meta": {
+   "title": "Encode every tile"
+  }
+ },
+ "8": {
+  "class_type": "BasicGuider",
+  "inputs": {
+   "model": [
+    "2",
+    0
+   ],
+   "conditioning": [
+    "4",
+    0
+   ]
+  },
+  "_meta": {
+   "title": "Guider"
+  }
+ },
+ "9": {
+  "class_type": "KandinskyImageSRScheduler",
+  "inputs": {
+   "scale": 2.0,
+   "creativity": 8
+  },
+  "_meta": {
+   "title": "Factor and Creativity",
+   "pc_role": "scheduler"
+  }
+ },
+ "10": {
+  "class_type": "KSamplerSelect",
+  "inputs": {
+   "sampler_name": "euler"
+  },
+  "_meta": {
+   "title": "Sampler"
+  }
+ },
+ "11": {
+  "class_type": "DisableNoise",
+  "inputs": {},
+  "_meta": {
+   "title": "No noise: the picture itself is the start"
+  }
+ },
+ "12": {
+  "class_type": "SamplerCustomAdvanced",
+  "inputs": {
+   "noise": [
+    "11",
+    0
+   ],
+   "guider": [
+    "8",
+    0
+   ],
+   "sampler": [
+    "10",
+    0
+   ],
+   "sigmas": [
+    "9",
+    0
+   ],
+   "latent_image": [
+    "7",
+    0
+   ]
+  },
+  "_meta": {
+   "title": "One step"
+  }
+ },
+ "13": {
+  "class_type": "VAEDecode",
+  "inputs": {
+   "samples": [
+    "12",
+    0
+   ],
+   "vae": [
+    "3",
+    0
+   ]
+  },
+  "_meta": {
+   "title": "Decode"
+  }
+ },
+ "14": {
+  "class_type": "ImageMergeTileList",
+  "inputs": {
+   "image_list": [
+    "13",
+    0
+   ],
+   "final_width": 2048,
+   "final_height": 2048,
+   "overlap": 256
+  },
+  "_meta": {
+   "title": "Merge Tiles",
+   "pc_role": "merge"
+  }
+ },
+ "15": {
+  "class_type": "ImageScale",
+  "inputs": {
+   "image": [
+    "14",
+    0
+   ],
+   "upscale_method": "lanczos",
+   "width": 2048,
+   "height": 2048,
+   "crop": "disabled"
+  },
+  "_meta": {
+   "title": "To the exact size of the result",
+   "pc_role": "result"
+  }
+ },
+ "16": {
   "class_type": "PreviewImage",
   "inputs": {
    "images": [
-    "3",
+    "15",
     0
    ]
   },

@@ -23,9 +23,8 @@ from __future__ import annotations
 
 import itertools
 import tkinter as tk
-from tkinter import font as tkfont
 
-from . import hostos
+from . import exactfont, hostos
 from .gui_common import (
     ACCENT,
     DISABLED,
@@ -295,7 +294,7 @@ class PopMenu:
 
     def _measure(self):
         """Row boxes (top, bottom) inside the margin and the widths; fills self._rows and returns (row_w, content_h)."""
-        fnt = self._font = tkfont.Font(root=self.master, font=font(self.font_size))
+        fnt = self._font = exactfont.make(font(self.font_size), self.master)
         px = self._px
         has_check = any(e["type"] in ("radiobutton", "checkbutton") for e in self.entries)
         has_arrow = any(e["type"] == "cascade" for e in self.entries)
@@ -321,7 +320,7 @@ class PopMenu:
             ]
             or [0]
         )
-        acc_fnt = tkfont.Font(root=self.master, font=font(self._acc_size()))
+        acc_fnt = exactfont.make(font(self._acc_size()), self.master)
         acc_w = max([acc_fnt.measure(str(e["accelerator"])) for e in self.entries if e["accelerator"]] or [0])
         self._acc_w = acc_w + (px(16) if acc_w else 0)
         row_w = px(self.pad_x) + self._check_w + self._icon_w + text_w + self._acc_w + self._arrow_w + px(self.pad_x)

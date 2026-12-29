@@ -14,11 +14,17 @@ import urllib.parse
 import webbrowser
 from pathlib import Path
 
-from . import comfyaddr, comfydir, downloads, fluxvae, inventory, kandinsky, manifest
-from .gui_common import *  # noqa: F401,F403
+from . import comfyaddr, comfydir, downloads, inventory, manifest
+from .gui_common import (
+    BG,
+    FG,
+    cfgmod,
+    font,
+    tk,
+    ttk,
+)
 
 COMFY_NOT_RUNNING = "ComfyUI is not running: start it, then click again."
-OTHER_VAE = "{} is not the original FLUX.1 VAE. Choose another file or load the VAE with its disk symbol."
 DIRECT_HOSTS = (
     "huggingface.co",
     "githubusercontent.com",
@@ -33,7 +39,8 @@ def browser_only(f) -> bool:
 def site_hint(f) -> str:
     """The orange note of a file that cannot be loaded by the plugin: where to go and where to put it."""
     if "gated" in f.note.lower():
-        return "Log in at Hugging Face and accept the licence. The disk symbol opens the page."
+        steps = "Log in at Hugging Face and accept the licence. The disk symbol opens the page."
+        return f"{steps} Save the file in {f.target}."
     host = urllib.parse.urlsplit(f.url).hostname or "the website"
     return f"The disk symbol opens {host} in your browser. Save the file in {f.target}."
 
@@ -48,7 +55,7 @@ class DownloadMixin:
     def _dl_init(self):
         self._dl: dict[str, dict] = {}  # file name -> {"file", "target", "done", "total", "phase", "cancel"} (running)
         self._dl_restart: set[str] = set()  # loaded, but ComfyUI does not list it yet
-        self._dl_widgets: dict[str, dict] = {}  # file name -> the progress widgets of its row
+        self._dl_widgets: dict[str, list] = {}  # file name -> the progress widgets of its rows (a model page, Cut out)
         self._comfy_root: Path | None = (
             None  # found for this session (Path("") = looked up, none found); None = not known yet
         )
@@ -88,7 +95,7 @@ class DownloadMixin:
             return False
         if not comfyaddr.is_local(self.comfy.url):
             return False
-        saved = cfgmod.get_setting("comfy_models_dir")  # noqa: F405
+        saved = cfgmod.get_setting("comfy_models_dir")
         return not (saved and Path(saved).is_dir())
 
     def _comfy_root_start(self):
@@ -137,7 +144,7 @@ class DownloadMixin:
         if not env and os.environ.get(
             "PCCOMFY_SIMULATE_NO_MODELS"
         ):  # the "ComfyUI without models" test start: a sandbox folder
-            env = str(cfgmod.CONFIG_DIR / "test-downloads")  # noqa: F405
+            env = str(cfgmod.CONFIG_DIR / "test-downloads")
         if env:
             p = Path(env)
             p.mkdir(parents=True, exist_ok=True)
@@ -145,7 +152,7 @@ class DownloadMixin:
         remote = not comfyaddr.is_local(
             self.comfy.url
         )  # ComfyUI on another computer: its folder is the one you choose for it
-        saved = cfgmod.get_setting("comfy_models_dir_remote" if remote else "comfy_models_dir")  # noqa: F405
+        saved = cfgmod.get_setting("comfy_models_dir_remote" if remote else "comfy_models_dir")
         if saved and Path(saved).is_dir():
             return Path(saved)
         if remote:
@@ -182,29 +189,8 @@ class DownloadMixin:
         if chosen and p is None:
             self._status("There is no models folder in that folder.", error=True)
         if p is not None:
-            cfgmod.set_setting("comfy_models_dir_remote" if remote else "comfy_models_dir", str(p))  # noqa: F405
+            cfgmod.set_setting("comfy_models_dir_remote" if remote else "comfy_models_dir", str(p))
         return p
-
-    # ---------- Kandinsky's VAE out of a FLUX.1 VAE that is there already ----------
-
-    def _flux_vaes(self) -> list[str]:
-        """The FLUX.1 VAEs ComfyUI lists, by their names there, the usual ae.safetensors first."""
-        if self.inv is None:
-            return []
-        f = next(f for f in manifest.FILES.values() if f.kind == "vae")  # any: it names the folder to look in
-        found = [n for n in self.inv.lists["vae"] if (p := self._disk_file(f, n)) and fluxvae.looks_right(p)]
-        return sorted(found, key=lambda n: (Path(n.replace("\\", "/")).name.lower() != "ae.safetensors", n.lower()))
-
-    def _take_flux_vae(self, name: str):
-        """A FLUX.1 VAE was chosen for Kandinsky: a converted copy goes into Kandinsky's folder, the file stays."""
-        f, base = manifest.FILES[kandinsky.VAE], self.models_dir()
-        if base is None or f.name in self._dl:
-            return
-        target = downloads.target_for(base, f)
-        if target.exists():
-            self._status(f"Kandinsky's VAE is already in {target.parent}.")
-            return
-        self._dl_add([(f, target)], source=name)
 
     # ---------- the buttons ----------
 
@@ -228,7 +214,7 @@ class DownloadMixin:
             self.download_cancel(n)
         if stopped:
             self._status(
-                f"Stopping {len(stopped)} download{'s' if len(stopped) != 1 else ''}. Loading again goes on where it stopped."
+                f"Stopping {len(stopped)} download{'s' if len(stopped) != 1 else ''}. Starting again resumes where it stopped."
             )
 
     def download_file(self, name: str):
@@ -251,29 +237,24 @@ class DownloadMixin:
         if target.exists():
             self._status(f"{name} is already in {target.parent}. Restart ComfyUI if it does not list it.")
             return
-        have = self._flux_vaes() if name == kandinsky.VAE else []
-        if have:
-            self._take_flux_vae(have[0])
-        elif messagebox.askokcancel(
+        self.ask_first(
             "Download",
-            f"Download {name}?\n\nSize: {f.size_text or 'unknown'}\nTo: {target}\n\n"  # noqa: F405
-            "If it is interrupted, starting it again goes on where it stopped.",
-            parent=self._settings_win or self.root,
-        ):
-            self._dl_add([(f, target)])
+            f"Download {name}?\n\nSize: {f.size_text or 'unknown'}\nTo: {target}\n\n"
+            "If it is interrupted, starting again resumes where it stopped.",
+            "Download",
+            lambda: self._dl_add([(f, target)]),
+        )
 
-    def download_missing(self, key, required_only: bool = False, only: tuple = ()):
+    def download_missing(self, key, required_only: bool = False):
         """The disk symbol in a model's head: every file of it that is missing (all of them load at the same time). Files that
         need a website (gated, Civitai) are named in the OK window and their pages open in the browser. `key` may be several
-        models (a file two models share is listed once). `only`: just these file names (a row of several small files)."""
+        models (a file two models share is listed once)."""
         if self.inv is None:
             return
         keys = (key,) if isinstance(key, str) else tuple(key)
         todo = []
         for row in (r for r in self.inv.rows() if r["key"] in keys):
             for f, found, lv in row["files"]:
-                if only and f.name not in only:
-                    continue
                 if (
                     found is None
                     and f.url
@@ -287,25 +268,26 @@ class DownloadMixin:
         site = [f for f in todo if browser_only(f)]
         if not own and not site:
             return
-        pairs, base = [], None
-        if own:
-            base = self.models_dir()
-            if base is None:
-                return
-            for f in own:
-                try:
-                    t = downloads.target_for(base, f)
-                except downloads.DownloadError as e:
-                    self._status(str(e), error=True)
-                    return
-                if not t.exists():
-                    pairs.append((f, t))
+        found = self._dl_targets(own)
+        if found is None:
+            return
+        base, pairs = found
+        if not pairs and not site:
+            self._status("The files are already in the folder. Restart ComfyUI if it does not list them.")
+            return
+
+        def go():
+            for f in site:
+                webbrowser.open(f.url)
+            if pairs:
+                self._dl_add(pairs)
+
+        self.ask_first("Download", self._dl_question(base, pairs, site), "Download" if pairs else "Open", go)
+
+    @staticmethod
+    def _dl_question(base, pairs, site) -> str:
+        """What download_missing asks: the files that load, their size and folder, and the ones that need a website."""
         parts = []
-        have = self._flux_vaes() if any(f.name == kandinsky.VAE for f, _t in pairs) else []
-        ready = [(f, t) for f, t in pairs if have and f.name == kandinsky.VAE]
-        pairs = [x for x in pairs if x not in ready]
-        if ready:
-            parts.append(f"Kandinsky's VAE is made from your {have[0]}, no download needed.")
         if pairs:
             names = "\n".join(f"  {f.name}  {f.size_text}" for f, _t in pairs)
             parts.append(
@@ -316,26 +298,26 @@ class DownloadMixin:
                 "These need a website and open in your browser:\n"
                 + "\n".join(f"  {f.name}  ({f.target})" for f in site)
             )
-        if not parts:
-            self._status("The files are already in the folder. Restart ComfyUI if it does not list them.")
-            return
-        # the button said "Use <file>" when only Kandinsky's VAE is made: no question, as "Use" under the file (G123)
-        only_made = bool(ready) and not pairs and not site
-        if not only_made and not messagebox.askokcancel(  # noqa: F405
-            "Download", "\n\n".join(parts), parent=self._settings_win or self.root
-        ):
-            return
-        for f in site:
-            webbrowser.open(f.url)
-        if ready:
-            self._dl_add(ready, source=have[0])
-        if pairs:
-            self._dl_add(pairs)
+        return "\n\n".join(parts)
 
-    def _dl_add(self, pairs, source: str = ""):
-        """`source`: the FLUX.1 VAE of yours the file is made from, as ComfyUI lists it."""
-        vae = next(f for f in manifest.FILES.values() if f.kind == "vae")
-        path = self._disk_file(vae, source) if source else None
+    def _dl_targets(self, files) -> tuple | None:
+        """(models folder, [(file, target)]) of the files that are not on the disk yet; None = start nothing (no folder,
+        or they do not fit on the drive together, which the status line then says)."""
+        if not files:
+            return None, []
+        base = self.models_dir()
+        if base is None:
+            return None
+        running = [(st["target"], st["file"].size) for st in self._dl.values()]  # they still take their share
+        try:
+            pairs = [(f, t) for f in files if not (t := downloads.target_for(base, f)).exists()]
+            downloads.check_room(running + [(t, f.size) for f, t in pairs])
+        except downloads.DownloadError as e:
+            self._status(str(e), error=True)
+            return None
+        return base, pairs
+
+    def _dl_add(self, pairs):
         for f, target in pairs:
             self._dl[f.name] = {
                 "file": f,
@@ -344,7 +326,6 @@ class DownloadMixin:
                 "total": f.size,
                 "phase": "downloading",
                 "cancel": threading.Event(),
-                "source": path,
             }
             threading.Thread(target=self._dl_work, args=(f.name,), daemon=True).start()
         self._settings_fill()
@@ -368,11 +349,6 @@ class DownloadMixin:
                 put(("download", ("progress", name, done, total, phase)))
 
         try:
-            if st["source"] is not None:
-                if not fluxvae.convert(st["source"], st["target"], f.sha256, progress, st["cancel"].is_set):
-                    raise downloads.DownloadError(OTHER_VAE.format(st["source"].name))
-                put(("download", ("end", name, "ok", f"Kandinsky uses your {st['source'].name} now.")))
-                return
             downloads.download(
                 f.url, st["target"], size=f.size, sha256=f.sha256, progress=progress, cancel=st["cancel"].is_set
             )
@@ -402,26 +378,25 @@ class DownloadMixin:
             self.comfy.invalidate()
             self._detect_async()
         elif result == "cancelled":
-            self._status(f"Cancelled: {name}. Loading it again goes on where it stopped.")
+            self._status(f"Cancelled: {name}. Starting again resumes where it stopped.")
         else:
             self._status(f"{name}: {text}", error=True)
         self._settings_fill()
 
     def _dl_paint(self, name: str):
         info = self._dl_info(name)
-        for widgets in (self._dl_widgets,):
-            w = widgets.get(name)
-            if not w or not info:
+        for w in self._dl_widgets.get(name, ()):
+            if not info:
                 continue
             total = info["total"]
             try:
                 w["bar"].configure(maximum=max(total, 1), value=info["done"])
                 pct = f"{round(100 * info['done'] / total)} %" if total else size_text(info["done"])
                 w["label"].configure(text="checking" if info["state"] == "verifying" else pct)
-            except (tk.TclError, KeyError):  # noqa: F405
+            except (tk.TclError, KeyError):
                 pass
 
-    # ---------- "Check files" (user 17.11.): the files on the disk against the checksums of models.json ----------
+    # ---------- "Find damaged files": the files on the disk against the checksums of models.json ----------
 
     CHECK_TIP = (
         "Reads every model file of PxC that is in ComfyUI's models folder and compares it with the checksum in "
@@ -434,20 +409,21 @@ class DownloadMixin:
 
     def _check_label(self) -> str:
         """The entry of the menu "⋯" (user 19.11., choice K2; before a button): it stops a check that runs."""
-        return "Stop checking" if getattr(self, "_check", None) is not None else "Check files"
+        return "Stop checking" if getattr(self, "_check", None) is not None else "Find damaged files"
 
     def _check_row(self, parent):
-        """What "Check files" (an entry of the menu "⋯") shows on the tab Model Links: a progress bar with a short line (only
-        while there is something to say) and, after a check, the result per file."""
-        box = ttk.Frame(parent)  # noqa: F405
+        """What "Find damaged files" (in the menu "⋯") shows on the tab Model Links: a progress bar with a short line (only
+        while there is something to say), "Stop checking" while it runs and, after a check, the result per file."""
+        box = ttk.Frame(parent)
         box.pack(fill="x", side="top", padx=12)
-        head = self.f_check_head = ttk.Frame(box)  # noqa: F405
+        head = self.f_check_head = ttk.Frame(box)
         running = getattr(self, "_check", None) is not None
-        self.pb_check = ttk.Progressbar(head, length=self._px(120), maximum=1, value=0)  # noqa: F405
-        self.l_check = ttk.Label(head, text=getattr(self, "_check_line", ""), style="SetText.TLabel")  # noqa: F405
+        self.pb_check = ttk.Progressbar(head, length=self._px(120), maximum=1, value=0)
+        self.l_check = ttk.Label(head, text=getattr(self, "_check_line", ""), style="SetText.TLabel")
+        self.b_check_stop = ttk.Button(head, text="Stop checking", style="SetSmall.TButton", command=self.check_files)
         self.l_check.pack(side="left", padx=(8, 0))
         if running:
-            self.pb_check.pack(side="left", padx=(0, 0), before=self.l_check)
+            self._check_running_widgets()
         self._check_head()
         self.t_check = tk.Text(
             box,
@@ -455,15 +431,15 @@ class DownloadMixin:
             wrap="word",
             relief="flat",
             borderwidth=0,
-            highlightthickness=0,  # noqa: F405
+            highlightthickness=0,
             bg=BG,
             fg=FG,
             font=font(9),
-        )  # noqa: F405
+        )
         self._check_show(getattr(self, "_check_result", None))
 
     def _check_entries(self, base) -> list[dict]:
-        """What "Check files" reads: every file of models.json, where ComfyUI has it. A file found under another name (linked with the
+        """What "Find damaged files" reads: every file of models.json, where ComfyUI has it. One under another name (linked with the
         chain symbol, an alias, a GGUF) is the user's own file: its checksum is not known, it is not read (named in the result)."""
         out = []
         for f in manifest.FILES.values():
@@ -572,6 +548,11 @@ class DownloadMixin:
             lines.insert(0, cls.CHECK_DAMAGED_HINT)
         return "\n".join(lines)
 
+    def _check_running_widgets(self):
+        """The bar left of the line and the button at the right end, so it stays put while the file names change."""
+        self.pb_check.pack(side="left", padx=(0, 0), before=self.l_check)
+        self.b_check_stop.pack(side="right", padx=(8, 0), before=self.pb_check)
+
     def _check_paint(self, done, total, name):
         running = getattr(self, "_check", None) is not None
         if running and total and name:
@@ -579,9 +560,10 @@ class DownloadMixin:
         try:
             if running:
                 self.pb_check.configure(maximum=max(total, 1), value=done)
-                self.pb_check.pack(side="left", padx=(0, 0), before=self.l_check)
+                self._check_running_widgets()
             else:
                 self.pb_check.pack_forget()
+                self.b_check_stop.pack_forget()
             self.l_check.configure(text=self._check_line)
             self._check_head()
             if not running:
@@ -601,7 +583,7 @@ class DownloadMixin:
                     head.pack(fill="x", pady=(8, 0), **({"before": others[0]} if others else {}))
             else:
                 head.pack_forget()
-        except tk.TclError:  # noqa: F405
+        except tk.TclError:
             pass
 
     def _check_show(self, res):
@@ -619,7 +601,7 @@ class DownloadMixin:
             t.insert("1.0", text)
             t.configure(state="disabled", height=min(12, text.count("\n") + 1))
             t.pack(fill="x", pady=(6, 0))
-        except tk.TclError:  # noqa: F405
+        except tk.TclError:
             pass
 
 

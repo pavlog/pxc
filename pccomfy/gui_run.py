@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 import copy
+import re
 
 from .gui_common import *  # noqa: F401,F403
 from .gui_common import __all__ as _ALL  # noqa: F401
-from . import icons, spacing
+from . import exactfont, icons, spacing
 from .gui_layout import LAYOUT_EMPTY
 from .bridge import SAME_RUN, SameRun, SelectFirst, fill_plain_on
 from . import jobqueue
@@ -13,17 +14,94 @@ from . import workflows
 from . import sdxl
 from .manifest import ANY_CHECKPOINT as SDXL_KEYS
 from . import history as runhistory
-from . import imagemeta, models, savefile
+from . import imagemeta, models, photocraft, savefile
 from .listpopup import ListPopup
 
 
+STATUS_FADE_MS = 4000  # a plain white message goes by itself after this long
+STATUS_FADE_MAX_MS = 8000  # a long one stays up to this long, so it can be read to the end
+STATUS_FADE_FREE_CHARS = 60  # longer texts get STATUS_FADE_PER_CHAR_MS more per character
+STATUS_FADE_PER_CHAR_MS = 40
+STATUS_FADE_RETRY_MS = 1000  # while the mouse is on the line or something works, look again after this
+STATUS_FADE_AFTER_HOVER_MS = 2000  # the mouse left the line: this long before it goes
+
+
+def status_fade_ms(msg: str) -> int:
+    """How long a plain message stays: 4 s, a long one a little longer, at most 8 s."""
+    extra = max(0, len(msg) - STATUS_FADE_FREE_CHARS) * STATUS_FADE_PER_CHAR_MS
+    return min(STATUS_FADE_MAX_MS, STATUS_FADE_MS + extra)
+
+
+def status_fades(msg: str, error: bool, keep: bool) -> bool:
+    """Only a plain message goes by itself: no error, no state that still holds (keep), no "…" of work in progress."""
+    return bool(msg) and not error and not keep and not msg.rstrip().endswith(("…", "..."))
+
+
+def short_line(text: str, room: int, measure) -> str:
+    """`text` for a line of `room` pixels: whole when it fits, else without its seed, else cut with "…"."""
+    if room <= 0 or measure(text) <= room:
+        return text
+    text = re.sub(r" · seed -?\d+", "", text)
+    if measure(text) <= room:
+        return text
+    while text and measure(text.rstrip(" ·") + "…") > room:
+        text = text[:-1]
+    return text.rstrip(" ·") + "…"
+
+
 class RunMixin:
-    def _status(self, msg: str, error: bool = False):
-        """The status line. An error gets a red "!" badge and red text, it never opens a dialog."""
+    def _status(self, msg: str, error: bool = False, keep: bool = False, todo: bool = False):
+        """The status line. An error gets a red "!" badge and red text, it never opens a dialog. A plain white message
+        goes by itself after a few seconds (status_fades); `keep` for a state that still holds, `todo` asks the user
+        to do something: blue with the info icon, like the tip under the prompt."""
         self._status_error = bool(error and msg)
+        self._status_todo = bool(todo and msg and not error)
         self._status_stale = False  # a message of its own: the progress of the run that is on leaves it (_poll)
-        self.lbl_status.configure(style="Error.TLabel" if error else "TLabel")
+        self.lbl_status.configure(style="Error.TLabel" if error else "Todo.TLabel" if todo else "TLabel")
         self.v_status.set(msg)  # shows or hides the line (_show_status_line, a trace on v_status)
+        self._status_fade_arm(msg if status_fades(msg, error, keep) else "", status_fade_ms(msg))
+
+    def _status_fade_arm(self, msg: str, ms: int):
+        """Starts the timer that clears `msg` after `ms`; any earlier timer is cancelled ("" only cancels)."""
+        root = getattr(self, "root", None)
+        job = getattr(self, "_status_fade_job", None)
+        self._status_fade_job = None
+        self._status_fade_text = msg
+        try:
+            if job is not None:
+                root.after_cancel(job)
+            if msg:
+                self._status_fade_job = root.after(ms, lambda: self._status_fade(msg))
+        except (tk.TclError, AttributeError, ValueError):
+            pass  # a window that is closing, or a test without a real root
+
+    def _status_fade(self, text: str):
+        if text != getattr(self, "_status_fade_text", "") or self.v_status.get() != text:
+            return  # another message took the line meanwhile
+        self._status_fade_job = None
+        if getattr(self, "_status_error", False):
+            return
+        if getattr(self, "_status_hover", False) or self._status_busy():
+            self._status_fade_arm(text, STATUS_FADE_RETRY_MS)
+            return
+        self._status("")
+
+    def _status_hover_set(self, on: bool):
+        """The mouse on the status line holds the message (to read or copy it); leaving gives it a short while more."""
+        self._status_hover = on
+        text = getattr(self, "_status_fade_text", "")
+        if not on and text and self.v_status.get() == text:
+            self._status_fade_arm(text, STATUS_FADE_AFTER_HOVER_MS)
+
+    def _status_busy(self) -> bool:
+        """A run, a batch or a worker (save, copy, describe) is on: its own messages follow."""
+        worker = getattr(self, "worker", None)
+        busy_batch = getattr(self, "_batch_busy", None)
+        return bool(
+            getattr(self, "_running", False)
+            or (worker is not None and worker.is_alive())
+            or (busy_batch is not None and busy_batch())
+        )
 
     def _dismiss_error(self, event=None):
         """A left click on the status line (its text or the red "!") clears it: an error always (user 12.11.), any other
@@ -32,13 +110,7 @@ class RunMixin:
         if getattr(self, "_status_error", False):
             self._status("")
             return
-        worker = getattr(self, "worker", None)
-        busy_batch = getattr(self, "_batch_busy", None)
-        if (
-            getattr(self, "_running", False)
-            or (worker is not None and worker.is_alive())
-            or (busy_batch is not None and busy_batch())
-        ):
+        if self._status_busy():
             return
         self._status("")
 
@@ -48,8 +120,9 @@ class RunMixin:
         try:
             w = int(self.f_status.winfo_width())
             if w > 1:
-                if self.lbl_err.winfo_manager():
-                    w -= int(self.lbl_err.winfo_reqwidth()) + self._px(8)
+                for icon in (self.lbl_err, self.lbl_todo):
+                    if icon.winfo_manager():
+                        w -= int(icon.winfo_reqwidth()) + self._px(8)
                 if int(self.lbl_status.cget("wraplength")) != w:
                     self.lbl_status.configure(wraplength=max(1, w))
         except (tk.TclError, ValueError, AttributeError):
@@ -67,12 +140,19 @@ class RunMixin:
                 self.lbl_err.pack(side="left", anchor="n", padx=(0, 8), before=self.lbl_status if packed else None)
             else:
                 self.lbl_err.pack_forget()
+            if getattr(self, "_status_todo", False):
+                self.lbl_todo.pack(side="left", anchor="n", padx=(0, 8), before=self.lbl_status if packed else None)
+            else:
+                self.lbl_todo.pack_forget()
             if not packed:
                 self.lbl_status.pack(side="left", fill="x", expand=True)
             self._fit_status_wrap()
         else:
             self._status_error = False  # the error is over: a later plain text (a direct set) gets no red "!"
+            self._status_hover = False  # the label goes without a <Leave> when it is hidden under the mouse
+            self._status_todo = False
             self.lbl_err.pack_forget()
+            self.lbl_todo.pack_forget()
             self.lbl_status.pack_forget()
             self.f_status.configure(height=1)  # a frame keeps its last size when its last child goes (Tk)
         if self.f_status.winfo_manager():  # (the window follows by itself: <Configure> -> _on_content_size)
@@ -185,8 +265,12 @@ class RunMixin:
             remove_writer=self._llm_file() if style else "",
             workflow=wf_path,
             base_res=int(self.v_res.get()),
-            native=(bool(self.v_native.get()) or self.v_mode.get() == "outpaint") and self._native_wanted(),
+            native=(bool(self.v_native.get()) or self.v_mode.get() == "outpaint")
+            and self._native_wanted()
+            and not self._smart_wanted(),
             native_mp=self._native_mp(),
+            res_level=self._res_level(),
+            res_cap_mp=self._res_cap(),
             gen_mp=float(self.v_gen_mp.get()) if self._gen_wanted() else 0.0,
             new_document=self._gen_wanted() and not bool(self.v_downsize.get()),
             full_size=self.v_mode.get() in SCALE_MODES,
@@ -209,15 +293,15 @@ class RunMixin:
             variant=getattr(self._variant(), "file", ""),
             doc_tag=self._doc_tag(),
             loras=[tuple(x) for x in self._loras()],
-            detail=round(float(self.v_detail.get()), 2)
-            if self.v_mode.get() in SCALE_MODES and not self._picture_only()
-            else 1.0,
+            detail=round(float(self.v_detail.get()), 2) if self.v_mode.get() in SCALE_MODES else 1.0,
             layer_mask=layer_mask_key(self.v_lmask.get()),
             feather_pct=round(float(self.v_feather.get()) * 2) / 2,
             seam_fixed=self._seam_mode() == "on" and self._run_mode() in ("inpaint", "remove", "outpaint"),
             preview=bool(self.v_live.get()),
             preview_method=m.preview if m else "taesd",
             start_denoise=self._start_denoise_value(),
+            vary=self._vary_way(),
+            background=self._background_way(),
         )
         req.variants = min(req.variants, self._choice_limit())
         req.choose = self._choice_wanted(self._run_mode(), req.variants)  # Fill / Remove ×n: the variant window (5.12.)
@@ -256,11 +340,17 @@ class RunMixin:
         req.fill.remove_fix = bool(
             spec is not None and spec.remove_fix and self.v_mode.get() == "remove"
         )  # kanten-1B (8.12.)
+        req.remove_magic = bool(spec is not None and spec.remove_magic and self.v_mode.get() == "remove")
+        req.remove_need_name = bool(spec is not None and spec.remove_need_name and self.v_mode.get() == "remove")
+        req.pruna = self._pruna_on()
+        if req.pruna:
+            req.turbo = True  # the Pruna LoRA is made for 8 steps on a speed LoRA
         req.fill.blend_outside = bool(
             spec is not None and spec.blend_outside and req.mode == "inpaint"
         )  # Flux 3 (user 8.12.)
         req.fill.empty = spec.fill_empty if (spec is not None and req.mode == "inpaint") else ""  # Qwen, Flux 3 (7.12.)
         req.fill.blend_blur = bool(spec is not None and spec.blend_blur and req.mode == "inpaint")  # Fibo (G85, 14.12.)
+        req.fill.blend_preserve = bool(spec is not None and spec.blend_preserve and req.mode == "inpaint")
         req.fill.blend_grey = bool(
             spec is not None and spec.blend_grey and req.mode == "inpaint"
         )  # MiniMax (way M3, 15.12.)
@@ -311,7 +401,7 @@ class RunMixin:
             except (tk.TclError, ValueError):
                 pass
         try:
-            if self._run_mode() in SCALE_MODES and not self._picture_only() and float(self.v_detail.get()) < 0.995:
+            if self._run_mode() in SCALE_MODES and float(self.v_detail.get()) < 0.995:
                 parts.append(f"mix{round(float(self.v_detail.get()) * 100)}")
         except (tk.TclError, ValueError):
             pass
@@ -413,7 +503,7 @@ class RunMixin:
         if not rest and time.monotonic() - getattr(self, "_stop_armed", 0.0) < STOP_GUARD_S:
             return  # a double click on Generate: the second click comes right after the run started
         try:
-            req = self._request()
+            req = self._queued_request(rest)
             n = rest or min(max(1, int(self.v_variants.get())), self._choice_limit())
         except (tk.TclError, ValueError) as e:
             self._status(f"Invalid value: {e}", error=True)
@@ -533,6 +623,7 @@ class RunMixin:
         rest = self._variants_rest(req)
         if rest:
             req.variants = 1  # ×n: this picture now, the others as jobs of their own in the queue (user 23.11.)
+            self._new_background_series(req)
         req.preset = self._layer_prefix()
         if req.preset:  # running number per model and function, kept between sessions
             runs = dict(self.state.get("runs", {}))
@@ -558,6 +649,9 @@ class RunMixin:
         self._run_epoch = self._retry_epoch
         self._running = True
         self._status_stale = True  # the first progress of this run clears what the status line said before (_poll)
+        self._smart_note = self._smart_run_started(req)  # Smart resolution: the selection will come back soft
+        if self._smart_note:
+            self._status(self._smart_note, keep=True, todo=True)  # while it runs; then the result shows it
         self._run_req_mode = "remove" if req.remove else req.mode  # Undo after it: a history snapshot (not Upscale)
         self._other_pc = self._other_photocraft()  # a second PhotoCraft open: the hint after the run (gui.py, 16.11.)
         self._run_label = (
@@ -1140,6 +1234,25 @@ class RunMixin:
         runhistory.clear(cfgmod.HISTORY_FILE)
         self._status("History erased.")
 
+    def _run_to_offered(self, s: dict) -> list[str]:
+        """An old run's settings (changed in place) for today's window: "original size" becomes the Resolution slider,
+        and a function its model no longer offers opens with a model that does. Returns notes for the status line."""
+        mode, wf = str(s.get("mode", "")), str(s.get("workflow") or "")
+        m = models.model_for_workflow(wf) if wf and wf != BUILTIN else self._model()
+        if m is None:
+            return []
+        if mode in m.modes or mode not in dict(MODE_LABELS):
+            old = self._level_of_old(m.key, mode, s)
+            s.update(old, **({"res_auto": False} if old else {}))
+            return []
+        other = models.BY_KEY.get(self._model_for_mode(mode))
+        if other is None:
+            return []
+        for k in ("steps", "cfg", "sampler", "scheduler", "clip", "checkpoint", "loras"):
+            s.pop(k, None)  # they belong to the other model
+        s["workflow"] = other.modes[mode].workflow
+        return [f"{m.label} no longer offers {dict(MODE_LABELS)[mode]}, {other.label} is chosen"]
+
     def load_history(self, e: dict, keep_seed: bool = False):
         """A run from the clock's menu back into the window: every setting, a new seed, the text model's prompt with Enhance
         off when there was one (user 30.10.). Nothing starts; Ctrl+Z in the prompt field brings the old text back.
@@ -1149,7 +1262,8 @@ class RunMixin:
             s["seed"] = e["settings"]["seed"]
         s.pop("reroll_every", None)  # a run from the history brings its text back: the checkbox stays as it is (30.11.)
         prompt, negative = str(s.pop("prompt", "")), str(s.pop("negative", ""))
-        notes = self._apply_settings(s)
+        moved = self._run_to_offered(s)
+        notes = self._apply_settings(s) + moved
         self._turbo_baseline()  # the Turbo values of the run are startup values, like a click of the switch (27.11.)
         if str(self.t_prompt.cget("state")) == "disabled":  # Remove object: the field is empty, the text is kept aside
             self._prompt_kept = prompt
@@ -1765,9 +1879,7 @@ class RunMixin:
             if now == ADD_QUEUE_TEXT and short > 0:
                 new = ADD_QUEUE_SHORT
             elif now == ADD_QUEUE_SHORT:
-                from tkinter import font as tkfont
-
-                f = tkfont.Font(root=self.root, font=ttk.Style(self.root).lookup(str(self.b_go.cget("style")), "font"))
+                f = exactfont.make(ttk.Style(self.root).lookup(str(self.b_go.cget("style")), "font"), self.root)
                 more = f.measure(ADD_QUEUE_TEXT) - f.measure(ADD_QUEUE_SHORT)
                 new = ADD_QUEUE_TEXT if self._go_room() >= more else ADD_QUEUE_SHORT
             else:
@@ -1912,6 +2024,8 @@ class RunMixin:
                         self._status_stale = True
                     elif getattr(self, "_status_stale", False):
                         self._status("")
+                elif kind == "smart-sel":
+                    self._smart_seen(data)
                 elif kind in ("note", "note-error"):
                     self._status(data, error=(kind == "note-error"))
                     self._history_busy = False
@@ -1926,6 +2040,9 @@ class RunMixin:
                         done=ok, text=data if ok else ""
                     )  # the success line sits above the bar, nothing below it
                     self._status("" if ok else data, error=data.startswith(("Error", "Unexpected")))
+                    oom = self._smart_run_ended(ok, data)
+                    if oom:
+                        self._status(oom, error=True)
                     if same:
                         self._same_run_undo_number()
                     if ok and getattr(self, "_other_pc", False):
@@ -1949,6 +2066,8 @@ class RunMixin:
                 elif kind == "choose":  # Fill / Remove with ×n: the variant window (user 5.12.)
                     self._choice_mode, self._choice_doc = data["mode"], data["doc"]
                     self._choice_open(data["n"])
+                elif kind == "choice-wait":
+                    self._choice_waits(data)
                 elif kind == "choice-shown":
                     self._choice_shown(data)
                 elif kind == "choice-kept":
@@ -1971,6 +2090,8 @@ class RunMixin:
                         self._hist_run["llm"] = self._last_vgl.strip()
                     if getattr(self, "_run_meta", None):
                         self._run_meta["llm"] = self._last_vgl.strip()
+                elif kind == "described":
+                    self._on_described(*data)
                 elif kind == "refresh":
                     self._apply_refresh(data)
                 elif kind == "pc-alive":
@@ -2046,6 +2167,9 @@ class RunMixin:
         full = (text or "Done") if done else ""
         word, rest = (full[:4], full[4:]) if full.startswith("Done") else (full, "")  # only the word "Done" is green
         self.v_pl.set(word)
+        tip = getattr(self, "tt_pl", None)
+        if tip is not None:
+            tip.text = ""
         self._set_rest(rest)
         self._pl_style("Done.TLabel" if done else "Muted.TLabel")
         self._show_pl_line()
@@ -2083,8 +2207,31 @@ class RunMixin:
 
     def _set_rest(self, text: str):
         v = getattr(self, "v_pl_rest", None)
-        if v is not None and v.get() != text:
-            v.set(text)
+        if v is None:
+            return
+        self._pl_rest_full = text  # fitted again when the window gets another width
+        shown = self._fit_pl(text, self.v_pl.get())
+        if v.get() != shown:
+            v.set(shown)
+        tip = getattr(self, "tt_pl_rest", None)
+        if tip is not None:
+            tip.text = "" if shown == text else self.v_pl.get() + text
+
+    def _fit_pl(self, text: str, lead: str = "") -> str:
+        """`text` as it fits into the line above the bar, after `lead` (the word "Done"); see short_line."""
+        if not text:
+            return text
+        try:
+            fnt = self.__dict__.get("_pl_font")
+            if fnt is None:
+                fnt = self._pl_font = exactfont.make(font(9), self.root)
+            width = int(self.f_pl_row.winfo_width())
+            if min(width, int(self.cv_body.winfo_width())) <= 1:  # the page is not shown (yet)
+                return text
+            # 10 px: the inner edges of the two labels
+            return short_line(text, width - int(fnt.measure(lead)) - self._px(10), lambda t: int(fnt.measure(t)))
+        except (tk.TclError, AttributeError, TypeError, ValueError):
+            return text
 
     def _model_label(self) -> str:
         """The model's name as the chip and the runs say it: with the word of the weights that run ("Z-Image Turbo", "Z-Image
@@ -2115,11 +2262,23 @@ class RunMixin:
             return "The model is generating"
         return f"{label} is generating" if label else "Generating"
 
+    def _say_waits(self, waits: str):
+        """What PxC waits for in PhotoCraft (an open dialog) stands in the status line as long as it lasts."""
+        before, self._waits_said = getattr(self, "_waits_said", ""), waits
+        if waits and waits != before:
+            self._status(waits, keep=True, todo=True)
+        elif before and not waits and self.v_status.get() == before:
+            self._status("")
+
     def _set_progress(self, fraction: float, msg: str | None, phase: str, phase_fraction: float, elapsed: float | None):
         """Move the single bar and name the step. Idempotent and only forward: Tk is touched only when the value or the
         text really changed (stop()/mode switches on the bar made it blink), and the bar never jumps back when a
         phase has no real progress (-1)."""
         secs = f"{elapsed:.0f} s" if elapsed is not None else ""
+        waits = next(
+            (t for t in photocraft.WAITS if (msg or "").endswith(t)), ""
+        )  # "Variant 2/3: " may stand before it
+        self._say_waits(waits)
         if phase == "prompt":
             text = f"Expanding Prompt · {secs}"
         elif phase == "image":
@@ -2128,7 +2287,7 @@ class RunMixin:
         elif phase == "stage":
             text = f"{msg} · {secs}" if secs else (msg or "Working")
         elif phase == "place":
-            text = "Placing the result"
+            text = "Waiting for PhotoCraft" if waits else "Placing the result"
         else:
             text = "Preparing"
         self._pl_args = (
@@ -2140,6 +2299,10 @@ class RunMixin:
         )  # the hint below can change on its own (gui_batch.py)
         hint = getattr(self, "_progress_hint", None)
         text += hint() if hint else ""  # " · Batch 3 of 12 · ~4 min", " · 2 jobs of others ahead"
+        full, text = text, self._fit_pl(text)
+        tip = getattr(self, "tt_pl", None)
+        if tip is not None:
+            tip.text = "" if text == full else full
         if self.v_pl.get() != text:
             self.v_pl.set(text)
             self._show_pl_line()

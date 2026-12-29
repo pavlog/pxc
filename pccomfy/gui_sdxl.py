@@ -21,17 +21,31 @@ and SDXL. Since SX5 (user 30.11.; the gear window part is in ui_settings.py):
 from __future__ import annotations
 
 from . import sdxl, workflows
-from .gui_common import *  # noqa: F401,F403
+from .gui_common import (
+    DISABLED,
+    FG,
+    PAGE_NOT_SAVED,
+    PANEL,
+    PICK_ARROW,
+    PICK_CHOSEN,
+    PICK_GAP,
+    Tooltip,
+    idle,
+    tk,
+    ttk,
+)
 from .gui_common import __all__ as _ALL  # noqa: F401
 from .manifest import ANY_CHECKPOINT
 
 SDXL_KEY = ANY_CHECKPOINT[0]  # "sdxl"
 NEG_PLACEHOLDER = "Negative prompt"  # grey in the empty negative field (user 30.11.)
 NEG_TIP = (
-    "Show or hide the negative prompt: what the picture should not show. Each model file keeps its own, as you "
-    "type it. Used only at a CFG above 1."
+    "Show or hide the negative prompt: what the picture should not show. Each model file keeps its own negative "
+    "prompt. Used only at a CFG above 1."
 )  # proposal (CM4)
-CHIP_TIP = "The model file Your models uses. Add, hide or remove files in the settings (gear), page Your models."  # proposal (CM4)
+CHIP_TIP = (
+    "The model file in use. Add, hide or remove files in the settings (gear), page Your models."  # proposal (CM4)
+)
 ELLIPSIS = "…"
 CLIP_SKIP_TIP = (
     "Clip skip: -1 is off. -1 and -2 give the same picture for SDXL (it reads the second-to-last layer anyway); "
@@ -44,8 +58,8 @@ PREDICTION_TIP = (
 )
 HIRES_TEXT = "Hires fix"
 HIRES_TIP = (
-    "Draws small first, then again larger with more detail. Slower. Starts at the model's own size nearest the "
-    "shape of your canvas (SDXL e.g. 1216×832), then 1.5 or 2 times that, not the canvas size. The result opens "
+    "Draws small first, then again larger with more detail. Slower. It starts at the model's native size closest to "
+    "your canvas shape (SDXL e.g. 1216×832), then 1.5 or 2 times that, not the canvas size. The result opens "
     "as a new document."
 )  # user 9.12., fixed text
 # the way the first picture is made larger (user 9.12.: 4x-UltraSharp as the start, Lanczos to choose)
@@ -241,6 +255,7 @@ class SdxlMixin:
         for w in (ld, self.w_hires_denoise):
             Tooltip(w, HIRES_DENOISE_TIP)
         self._hires_show()
+        self._reset_bind_all()
         f.grid_remove()
 
     def _hires_show(self):
@@ -361,6 +376,8 @@ class SdxlMixin:
         self._sdxl_ensure()
         self._sdxl_adv_ensure()
         name = self._sdxl_chosen()
+        if self.inv is None and getattr(self, "_sdxl_loaded", None):
+            name = self._sdxl_loaded  # ComfyUI is away for a moment: the unsaved settings stay
         self.v_sdxl.set(name)
         if hasattr(self, "_lora_by_model"):
             self._lora_follow_model()  # the LoRA list of this checkpoint
@@ -679,6 +696,12 @@ class SdxlMixin:
         if name and self._neg_on():  # the negative is no setting: a reset or Load defaults leaves it (user 3.12.)
             self._neg_load(name)
 
+    def _reset_write_saved(self, model: str, mode: str, saved: dict) -> None:
+        if model == SDXL_KEY and self._sdxl_chosen():
+            sdxl.set_saved_settings(self._sdxl_chosen(), saved or None)
+        else:
+            super()._reset_write_saved(model, mode, saved)
+
     def save_settings(self):
         """SDXL: "Save settings" belongs to the checkpoint (choice 3B), with Clip skip and Prediction (the negative prompt is
         kept as typed, _neg_store)."""
@@ -696,6 +719,7 @@ class SdxlMixin:
             return
         changed = {k: v for k, v in now.items() if std.get(k) != v}
         sdxl.set_saved_settings(name, changed or None)
+        self._reset_forget()
         self._adv_baseline()
         page = f"Your models · {sdxl.display_name(name)}"
         self._status(

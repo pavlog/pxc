@@ -4,7 +4,28 @@ from __future__ import annotations
 
 import re
 
-from .gui_common import *  # noqa: F401,F403
+from .gui_common import (
+    ACCENT,
+    BUILTIN,
+    DISABLED,
+    FG,
+    FIELD_BG,
+    LORA_FOLD_EMPTY_TIP,
+    LORA_FOLD_TIP,
+    MUTED,
+    ON_ACCENT,
+    Tooltip,
+    cfgmod,
+    font,
+    load_template,
+    lora_switches,
+    number_typed_ok,
+    parse_number,
+    resolve,
+    threading,
+    tk,
+    ttk,
+)
 from .gui_common import __all__ as _ALL  # noqa: F401
 from .gui_theme import ICON_PX
 
@@ -117,8 +138,8 @@ class LoraMixin:
             "auto_add": False,
         }
         # the tick in front (user 20.11.): unticked, the row stays (grey) but its LoRA is not sent; the state is saved
-        cb = ttk.Checkbutton(row, variable=v_on, command=lambda: self._lora_on_changed(rec))
-        cb.grid(row=0, column=0, padx=(0, 2))
+        cb = ttk.Checkbutton(row, variable=v_on, style="Bare.TCheckbutton", command=lambda: self._lora_on_changed(rec))
+        cb.grid(row=0, column=0)
         rec["cb"] = cb
         Tooltip(cb, "Use this LoRA. Untick to switch it off without removing it.")
         # the name box in the field colour like a drop-down (user 28.11.)

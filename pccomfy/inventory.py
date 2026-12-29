@@ -3,9 +3,9 @@
 ``Inventory`` holds one cached reading of the four loader lists (and the node classes) from ComfyUI's /object_info.
 Everything here is plain Python, so the tests run it against a fake ComfyUI answer.
 
-Statuses: ``ready`` (nothing missing) and ``missing`` (the tab's own files are missing, or ANY of its modes lacks a file its
-standard settings need: the whole model is locked, so every function of an offered model has been tested with its standard
-settings; user 30.10.). ``partial`` is no longer produced.
+Statuses: ``ready`` (nothing missing) and ``missing`` (the tab's own files are missing, or a mode that is not
+``alone`` in the manifest lacks a file its standard settings need: the whole model is locked). ``partial`` is no longer
+produced.
 """
 
 from __future__ import annotations
@@ -15,8 +15,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import kandinsky, manifest, models, sdxl, workflows
-from .comfy import ComfyError
+from . import manifest, models, sdxl, variants, workflows
 
 BUNDLED_WORKFLOWS_DIR = Path(__file__).resolve().parent.parent / "workflows"
 
@@ -73,11 +72,7 @@ class Inventory:
         nodes=None,
         mapping: dict | None = None,
         models_dir=None,
-        model_folders=(),
-        far: dict | None = None,
     ):
-        # Kandinsky ImageSR (kandinsky.read): ComfyUI's diffusion_models folders, or its paths when it runs on another computer
-        self.model_folders, self.far = list(model_folders), dict(far or {})
         self.lists = {k: list(lists.get(k) or []) for k in LIST_KINDS}
         # ComfyUI's models folder on this computer (SDXL detection reads checkpoint headers there); None = network mode or not
         # known yet: every checkpoint counts (SX2). The window sets it once the folder is known (SX4).
@@ -93,9 +88,22 @@ class Inventory:
         f = manifest.FILES.get(filename)
         if f is None:
             return None
-        if f.kind == "bundle":  # fixed names in a fixed folder: no link, no file of the same name elsewhere in it
-            return f.name if f.name in self.lists[f.kind] else None
         return resolve(f.name, self.lists[f.kind], self.mapping, f.aliases)
+
+    def runs_own(self, filename: str) -> bool:
+        """No model variant runs in place of our `filename` (Qwen Turbo linked or found instead); also while it is still
+        missing, so its download brings the files that go with it."""
+        real = self.found(filename)
+        return real is None or variants.get(real) is None
+
+    def pruna_ready(self) -> bool:
+        """Qwen Remove takes PrunaAI's remove LoRA: it and the Turbo LoRA are there and our own Qwen file runs."""
+        return (
+            self.found(manifest.QWEN_BASE) is not None
+            and self.runs_own(manifest.QWEN_BASE)
+            and self.found(manifest.PRUNA_REMOVE) is not None
+            and self.found(manifest.QWEN_TURBO_LORA) is not None
+        )
 
     def has(self, filename: str) -> bool:
         return self.found(filename) is not None
@@ -177,7 +185,14 @@ class Inventory:
         if own:
             return Status("missing", own)
         per = {mode: self.mode_status(key, mode) for mode in m.modes}
-        bad = {mode: s for mode, s in per.items() if s.state == "missing" and not manifest.mode_alone(key, mode)}
+        bad = {
+            mode: s
+            for mode, s in per.items()
+            if s.state == "missing"
+            and (not manifest.mode_alone(key, mode) or (s.nodes and manifest.mode_nodes_lock(key, mode)))
+        }
+        if not bad and per and all(s.state == "missing" for s in per.values()):
+            bad = per  # nothing left to run
         opt = self.missing(manifest.TABS[key].optional)
         if not bad:
             return Status("ready", (), opt)
@@ -212,7 +227,6 @@ class Inventory:
                     and GGUF_LOADER not in classes
                 ):
                     classes.append(GGUF_LOADER)  # a linked GGUF needs the ComfyUI-GGUF pack
-            files += [x for x in kandinsky.loader_files(node) if not self.has(x[1]) and x not in files]
             if self.nodes is not None and cls and cls not in self.nodes and cls not in classes:
                 classes.append(cls)
         return files, classes
@@ -223,12 +237,6 @@ class Inventory:
         changed = 0
         for node in graph.values():
             if not isinstance(node, dict):
-                continue
-            if node.get("class_type") == kandinsky.LOADER:  # full paths instead of names (kandinsky.py)
-                try:
-                    changed += kandinsky.fill_paths(node, self.found(kandinsky.STANDARD), self.model_folders, self.far)
-                except FileNotFoundError as e:
-                    raise ComfyError(str(e)) from None
                 continue
             for kind, (cls, fld, _f) in manifest.KINDS.items():
                 if node.get("class_type") != cls:
@@ -288,21 +296,17 @@ class Inventory:
                     manifest.mode_extra(m.key, mode) if manifest.mode_alone(m.key, mode) else ()
                 )
                 opt += [n for n in more if n not in names and n not in opt]
+            opt = [n for n in opt if n not in manifest.BASE_ONLY or self.runs_own(manifest.BASE_ONLY[n])]
             files = [(manifest.FILES[n], self.found(n), "required") for n in names if n in manifest.FILES] + [
                 (manifest.FILES[n], self.found(n), "optional")
                 for n in opt
                 if n in manifest.FILES and manifest.FILES[n].kind not in manifest.ADDITIONAL_KINDS
             ]
-            note = ""
-            if self.far and any(
-                x[0].kind == "bundle" for x in files
-            ):  # nobody can check these from here: a hint instead
-                files, note = [x for x in files if x[0].kind != "bundle"], kandinsky.FAR_NOTE
             kinds = list(
                 manifest.KINDS
             )  # diffusion models first, then text encoders, VAEs, LoRAs, the rest (user 30.10.)
             files.sort(key=lambda t: kinds.index(t[0].kind))  # stable: required before optional within a kind
-            out.append({"key": m.key, "label": m.label, "status": st, "files": files, "note": note})
+            out.append({"key": m.key, "label": m.label, "status": st, "files": files})
         return out
 
     def additional_rows(self) -> list[tuple]:
@@ -352,8 +356,6 @@ def fetch(comfy, mapping: dict | None = None, models_dir=None) -> Inventory:
         raw.get("nodes"),
         mapping,
         models_dir,
-        raw.get("model_folders") or (),
-        raw.get("far"),
     )
 
 
@@ -371,8 +373,11 @@ _SWITCH_CACHE: dict = {}
 
 
 def mode_files(key: str, mode: str) -> tuple:
-    """Everything a mode needs to run with its standard settings: the manifest's list plus what the switches that start on need."""
-    return tuple(dict.fromkeys(manifest.mode_required(key, mode) + default_switch_files(key, mode)))
+    """Everything a mode needs to run with its standard settings: the manifest's list plus what the switches that start on
+    need, but for a switch whose file the manifest calls optional: without it the switch is off and grey (MOSS UltraReal)."""
+    spare = manifest.mode_optional(key, mode)
+    switches = tuple(n for n in default_switch_files(key, mode) if n not in spare)
+    return tuple(dict.fromkeys(manifest.mode_required(key, mode) + switches))
 
 
 def default_switch_files(key: str, mode: str) -> tuple:
@@ -411,7 +416,6 @@ def _loader_files(graph: dict) -> list[tuple[str, str]]:
         if not isinstance(node, dict):
             continue
         cls, inp = node.get("class_type", ""), node.get("inputs") or {}
-        out += kandinsky.loader_files(node)
         if cls in loaders and isinstance(inp.get(loaders[cls][1]), str):
             out.append((loaders[cls][0], inp[loaders[cls][1]]))
         elif isinstance(inp.get("loras"), str):
@@ -462,16 +466,23 @@ def tooltip_text(st: Status, what: str = "") -> str:
         return ""
     names = [f.name for f in st.missing] + list(st.nodes)
     shown = ", ".join(names[:3]) + (f" (+{len(names) - 3} more)" if len(names) > 3 else "")
-    return f"Missing{(' for ' + what) if what else ''}: {shown}. Set in settings (gear)."
+    return f"Missing{(' for ' + what) if what else ''}: {shown}. See the settings (gear)."
 
 
 def lock_reason(st: Status) -> str:
-    """Why a locked model cannot be chosen, in a few words for the status line: files first, then the node pack it needs."""
+    """Why a locked model cannot be chosen, in a few words for the status line: files first, then the node pack it needs or a ComfyUI that is too old."""
     packs = list(dict.fromkeys(p[0] for c in st.nodes if (p := manifest.node_pack(c))))
     if not packs:
         return "model files missing"
-    install = f"install {', '.join(packs)} in ComfyUI"
-    return f"model files missing, and {install}" if st.missing else install
+    own = [p for p in packs if p.startswith(manifest.CORE)]
+    custom = [p for p in packs if p not in own]
+    why = ["model files missing"] if st.missing else []
+    if custom:
+        why.append(f"node pack {', '.join(custom)} is not installed in ComfyUI")
+    if own:
+        what = ", ".join(p.removeprefix(manifest.CORE).partition(":")[0].strip() for p in own)
+        why.append(f"ComfyUI is too old {what}: update it")
+    return ", and ".join(why)
 
 
 # ---------- helpers ----------

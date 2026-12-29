@@ -16,4 +16,6 @@ PxC runs on your own computer. It connects to:
 - **ComfyUI** at the address set in the gear window (by default `http://127.0.0.1:8188`),
 - **PhotoCraft** through its local control channel, protected by a token, with file access limited to PxC's exchange
   folder,
-- **Hugging Face** and the other download sources in the model list, only when you start a download.
+- **Hugging Face** and the other download sources in the model list, only when you start a download,
+- **GitHub**, once a day at the start, to look for a newer version (it sees your IP address). Untick **Check for updates**
+  in gear ▸ **Other settings** to stop it.

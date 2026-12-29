@@ -238,6 +238,19 @@ SHAPES.update(
             + _arc(20, 18, 2, 0, 90)
             + [(4, 20)]
         ],
+        "folder-open": [  # the folder with an arrow out of it: shows the folder in the file manager
+            [(4, 20)]
+            + _arc(4, 18, 2, 90, 180)
+            + [(2, 5)]
+            + _arc(4, 5, 2, 180, 270)
+            + [(8, 3), (10, 6), (20, 6)]
+            + _arc(20, 8, 2, 270, 360)
+            + [(22, 18)]
+            + _arc(20, 18, 2, 0, 90)
+            + [(4, 20)],
+            [(9, 16), (15, 10)],
+            [(11, 10), (15, 10), (15, 14)],
+        ],
         "list": [
             [(9, 6), (21, 6)],
             [(9, 12), (21, 12)],
@@ -311,6 +324,14 @@ SHAPES.update(
         "fn-outpaint": [_rrect(8, 8, 8, 8, 1.5)] + _dashed(2, 2, 22, 22),
         "fn-inpaint": _dashed(3, 3, 21, 21) + [_star(12, 12, 5)],
         "fn-remove": _dashed(3, 3, 21, 21) + [[(9, 9), (15, 15)], [(15, 9), (9, 15)]],
+        # Replace Background: a person in a frame, the area behind hatched
+        "fn-background": [
+            _rrect(3, 3, 18, 18, 2),
+            _circle(12, 11, 3),
+            _arc(12, 21, 5.5, 180, 360),
+            [(3, 9), (9, 3)],
+            [(16.5, 9.5), (21, 5)],
+        ],
         "fn-edit": [_star(10, 13, 7.5, 0.25)] + _plus(19, 5, 2) + _plus(19.5, 18, 1.4),
         "fn-multi_edit": [
             [(18, 22), (4, 22)] + _arc(4, 20, 2, 90, 180) + [(2, 8)],
@@ -326,6 +347,14 @@ SHAPES.update(
             [(21, 15), (21, 19)] + _arc(19, 19, 2, 0, 90) + [(15, 21)],
         ],
         "fn-refine": _FOCUS + [_circle(12, 12, 3)],
+        # Vary Image: two arrows round a spark (the same picture, made again)
+        "fn-vary": [
+            _arc(12, 12, 9, 190, 335),
+            [(20.6, 3.6), (20.2, 8.2), (15.6, 7.8)],
+            _arc(12, 12, 9, 10, 155),
+            [(3.4, 20.4), (3.8, 15.8), (8.4, 16.2)],
+            _star(12, 12, 4.5),
+        ],
         # Pick object (SAM 3, 25.11.): a mouse pointer with a spark
         "pick": [
             [(4, 3), (4, 18), (8, 14.5), (10.8, 20.5), (13.2, 19.4), (10.6, 13.6), (15.5, 13.6), (4, 3)],
@@ -434,8 +463,8 @@ FONT_META = "pxc-icons.json"  # code points and shapes_digest() of the built fon
 FIRST_CODEPOINT = 0xE000  # Private Use Area
 # Inter with the icons at these multiples of the text size, for a button with an icon and a text in one font; the
 # buttons of the window need icon / text of about 1.27 (Add, Refresh, Save settings), 1.36 (Draw layout, Fill ways),
-# 1.67 (the function chip) and 1.82 (the fold arrows)
-TEXT_ICON_SCALES = (1.27, 1.36, 1.67, 1.82)
+# 1.5 (the function chip) and 1.82 (the fold arrows)
+TEXT_ICON_SCALES = (1.27, 1.36, 1.5, 1.82)
 SPACER_FIRST = 0xE800  # SPACER_FIRST + k: an empty glyph k / SPACER_STEPS em wide (the gap between icon and text)
 SPACER_STEPS = 32
 

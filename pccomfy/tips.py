@@ -2,12 +2,13 @@
 The order is the numbering of docs/archiv/tooltips-entwurf.md; the popup remembers the tips it showed by their text (gui_tips.tip_id), so tips may be removed or reordered. Check them against the code when functions change (PLAN.md point 16)."""
 
 TIPS = (
-    'Fill Selection adds something new: select an area and describe only what should appear there, e.g. "add a red flower". Leave the prompt empty and the selection is filled with something neutral that blends into its surroundings. To change what is there, choose "Edit what\'s there". Always hide the layers of previous results before the next run.',  # W4 (user 7.12.)
+    'Fill Selection adds something new: select an area and describe only what should appear there, e.g. "add a red flower". Leave the prompt empty and the selection is filled with something neutral that blends into its surroundings. To change what is there, choose "Edit what\'s there".',  # W4 (user 7.12.)
+    "Always hide the layers of previous results before the next run.",
     "Fill Selection with an empty prompt: the selection blends into its surroundings, e.g. to cover a stain or a scratch.",
     'Remove Selection: keep the whole object inside the selection and name what to remove, e.g. "car".',
     "Remove Selection: if the first try doesn't work, run it a second time.",
-    "Expand Image: crop outward with the Crop tool (Enter), fill the new area white, and try an empty prompt first. Expand big areas in small steps.",
-    "In Multi Image Edit your PhotoCraft picture is the first image, slot 1 the second. Click the tag under a slot to put the right name into your prompt; each model counts its own way (Flux 3 starts at 0). Cut out the object in the reference image before using it.",
+    "Expand Image: extend the canvas outward with the Crop tool (Enter), fill the new area white, and try an empty prompt first. Expand big areas in small steps.",
+    "In Multi image edit your PhotoCraft picture is the first image, slot 1 the second. Click the tag under a slot to put the right name into your prompt; each model counts its own way (Flux 3 starts at 0). Cut out the object in the reference image before using it.",
     "Drag a slot picture into the prompt box: its tag lands where you let go, and the text cursor shows the spot.",
     "The Describe icon on a slot picture writes a short description of it under the slots. Use the copy icon beside it to paste it into your prompt.",
     'Fill Selection with a reference image (Qwen, Flux 2, Flux 3, Ideogram 4.6): put one picture in the slot under the prompt and say what to do with it, e.g. "place the cup from image 2 on the table" (type @ to pick its name). The object lands inside your selection.',  # FR3 (7.12.), replaces Insert reference
@@ -22,7 +23,7 @@ TIPS = (
     "Ctrl+Enter generates. Ctrl+Alt+Enter cancels the run.",
     "History in the ⋯ menu at the bottom right lists your last 20 runs. Click one to load its settings with a new seed; nothing starts by itself.",
     "Describe Canvas (above the prompt) adds a short description of the picture in PhotoCraft to the start of your prompt. Ctrl+Z in the field undoes it.",
-    'Upscale and Refine Image: the "Mix Source/New" slider blends the plain scaled original into the result; below 100 % it tames over-sharp results.',
+    'Upscale and Refine Image: the "Mix Source/New" slider blends the plain scaled original into the result; a lower value tames over-sharp results.',
     'Right-click a model chip and choose "Hide this model" to take it out of the window. It comes back with the tick in its tab of the gear window, or all at once with "Show all hidden models" (Other settings).',
     'Edit, tab Edit image: say what should change, e.g. "Make the person smile."',
     "The Save button right of the prompt keeps the text of your prompt under a name. Find it under Prompt Templates > Custom prompts: Use replaces the prompt, Append adds it at the end.",

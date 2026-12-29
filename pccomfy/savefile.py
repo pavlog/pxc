@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import config, hostos
+from . import colorprofile, config, hostos
 
 PATTERNS = (
     "{name}-{model}-{function}-{date}-{seed}",
@@ -40,8 +40,10 @@ AUTO_GROUPS = (
     ("edit", "Edit (every tab)", ("edit", "multi_edit", "sketch", "scribble")),
     ("inpaint", "Fill Selection", ("inpaint",)),
     ("remove", "Remove Selection", ("remove",)),
+    ("background", "Replace Background", ("background",)),
     ("outpaint", "Expand Image", ("outpaint",)),
     ("refine", "Refine Image", ("refine",)),
+    ("vary", "Vary Image", ("vary",)),
     ("upscale", "Upscale", ("upscale",)),
 )
 AUTO_LEGACY = (
@@ -229,6 +231,9 @@ def _encode(img, fmt: str, meta: dict | None = None):
     """(image ready for Pillow's save, save keyword arguments, Pillow format name); ``meta``: PxC's settings for the file
     (imagemeta.py)."""
     data, kw, pil_fmt = _encode_plain(img, fmt)
+    icc = colorprofile.of(img)
+    if icc:  # Pillow writes the one the picture carries only into a PNG by itself
+        kw = dict(kw, icc_profile=icc)
     if meta:
         from . import imagemeta
 
@@ -303,12 +308,14 @@ _FUNCTION_LABELS = {
     "outpaint": "expand",
     "inpaint": "fill",
     "remove": "remove",
+    "background": "background",
     "edit": "edit",
     "multi_edit": "multi-edit",
     "sketch": "sketch",
     "scribble": "scribble",
     "upscale": "upscale",
     "refine": "refine",
+    "vary": "vary",
     "img2img": "img2img",
     "layout": "layout",
 }

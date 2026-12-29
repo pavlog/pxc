@@ -16,6 +16,7 @@ import ctypes
 import ctypes.util
 import os
 import sys
+import tkinter as tk
 
 BUTTON1_MASK = 1 << 8
 XK_ESCAPE = 0xFF1B
@@ -140,7 +141,7 @@ class X11Api:
             before.append(proto(prev))
         self.root_win = x.XDefaultRootWindow(self.d)
         self._atoms: dict[str, int] = {}
-        self._tk_root = None
+        self._tk_wins: dict[int, object] = {}  # wrapper -> its Tk window, for show()
 
     def atom(self, name: str) -> int:
         if name not in self._atoms:
@@ -224,13 +225,15 @@ class X11Api:
         while Tk has not made it yet (the parent is then the screen's root window). Not `wm frame`: that names the window
         manager's decoration frame around it (laptop 15.11.: the link went onto Muffin's frame, which it ignores). Stays
         the same while the window is hidden for a menu."""
-        self._tk_root = root
         root.update_idletasks()
         try:
             parent = self.parent_of(int(root.winfo_id()))
         except Exception:
             return 0
-        return 0 if parent in (0, self.root_win) else parent
+        if parent in (0, self.root_win):
+            return 0
+        self._tk_wins[parent] = root
+        return parent
 
     def parent_of(self, win: int) -> int:
         c = self.c
@@ -259,6 +262,11 @@ class X11Api:
         name = self.atom("_MOTIF_WM_HINTS")
         self.x.XChangeProperty(self.d, win, name, name, 32, PROP_MODE_REPLACE, self.c.cast(hints, self.c.c_void_p), 5)
         self.x.XFlush(self.d)
+
+    def work_area(self) -> tuple[int, int, int, int] | None:
+        """(left, top, right, bottom) of the desktop without its panels (_NET_WORKAREA), all monitors together."""
+        a = self.prop(self.root_win, "_NET_WORKAREA")
+        return (a[0], a[1], a[0] + a[2], a[1] + a[3]) if isinstance(a, list) and len(a) >= 4 else None
 
     def cursor(self) -> tuple[int, int]:
         x, y = self._pointer()[:2]
@@ -308,7 +316,7 @@ class X11Api:
 
     def show(self, win: int, visible: bool) -> None:
         """Hide for an open PhotoCraft menu / show again: through Tk (withdraw / deiconify), which keeps its own state right."""
-        root = self._tk_root
+        root = self._tk_wins.get(win)
         if root is None:
             return
         if visible:
@@ -353,3 +361,60 @@ def undecorate_on_map(root) -> bool:
 
     root.bind("<Map>", on_map, add="+")
     return True
+
+
+def kept_in(want: int, size: int, low: int, high: int) -> int:
+    """Where a window of `size` that wants to start at `want` stands when it must stay between `low` and `high`."""
+    return max(low, min(want, high - size))
+
+
+def move_by(win, dx: int, dy: int) -> None:
+    """Moves a small window by as much as PxC moved. The window manager keeps a managed one on the screen: what is held
+    back there is remembered (`_pcc_held`), else the window lay over PxC once PxC came back from the screen's edge."""
+    x, y = win.winfo_x() + dx, win.winfo_y() + dy
+    x11 = api()
+    area = x11.work_area() if x11 is not None and not win.wm_overrideredirect() else None
+    if area:
+        held = getattr(win, "_pcc_held", (0, 0))
+        want = x + held[0], y + held[1]
+        x = kept_in(want[0], win.winfo_width(), area[0], area[2])
+        y = kept_in(want[1], win.winfo_height(), area[1], area[3])
+        setattr(win, "_pcc_held", (want[0] - x, want[1] - y))
+    win.geometry(f"+{x}+{y}")
+
+
+def moved_by_hand(win) -> None:
+    """You dragged the window: it moves on from there (move_by)."""
+    setattr(win, "_pcc_held", (0, 0))
+
+
+def managed_plain(win) -> bool:
+    """A small window without a title bar that the window manager still manages. An overrideredirect window is
+    unknown to it and lies over every program, also over the file manager. The hint is set before the window is shown
+    for the first time (withdrawn, Tk makes its wrapper without mapping it), so no title bar shows for a moment. False
+    without X11 or when it fails: the caller then takes overrideredirect."""
+    x11 = api()
+    if x11 is None:
+        return False
+    try:
+        shown = win.state() != "withdrawn"
+        win.withdraw()
+        top = x11.toplevel(win)
+        if top:
+            x11.no_decorations(top)
+        if shown:  # once the caller has placed it, as Tk itself maps a new window
+            # on the root, whose callbacks outlive a closed window; gui_common.idle would be an import circle
+            win.nametowidget(".").after_idle(_show_new, win)
+        return bool(top)
+    except (tk.TclError, AttributeError, OSError, ctypes.ArgumentError):
+        return False
+
+
+def _show_new(win) -> None:
+    try:
+        # its full size first, as Tk does it: the queue's columns shrank to a tiny first window
+        win.update_idletasks()
+        win.deiconify()
+        win.focus_lastfor().focus_force()  # its opening asked for the keyboard while it was not on screen yet
+    except tk.TclError:  # closed again before it was shown
+        pass

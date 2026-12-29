@@ -4,7 +4,7 @@ Pure data, no ComfyUI and no Tk. Three levels per tab (decided with the user, se
 
 * ``required``: files the whole tab needs. When one is missing the tab is greyed out.
 * ``modes[mode].requires``: extra files of one mode. When one is missing the whole tab is locked (standard settings rule),
-  unless the mode is ``alone``: then only that mode is greyed out (Sketch, whose upsampler is 6.7 GB and gated; user 9.11.).
+  unless the mode is ``alone``: then only that mode is greyed out (every function with a LoRA of its own, 27.12.).
 * ``optional`` (tab or mode): switches and helpers (speed LoRAs, prompt enhancers). A missing one is only a note.
 
 The file names are the ones the shipped ``workflows/*.json`` load (checked by tests/test_detection.py). The tab level
@@ -22,6 +22,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import kandinsky, variants
+from .workflows import CUTOUT_FILES, cutout_nodes
 
 # kind -> (loader node class, input field, folder inside ComfyUI's models folder)
 KINDS = {
@@ -41,11 +42,6 @@ KINDS = {
     ),  # "Cut out" in the reference slots
     "upscale_model": ("UpscaleModelLoader", "model_name", "upscale_models"),  # 4x UltraSharp in Flux 3 Upscale
     "checkpoint": ("CheckpointLoaderSimple", "ckpt_name", "checkpoints"),  # SAM 3 for Pick object (25.11.)
-    "bundle": (
-        "",
-        "",
-        kandinsky.BUNDLE,
-    ),  # Kandinsky ImageSR: settings and VAE in one folder; no ComfyUI list, read from the disk (kandinsky.read)
 }
 # helpers several models share, listed apart in the settings window as "Additional models" (user 30.10.), with their use
 # Own use line of a file under "Additional" with no model list behind it (the scissors work with every model, so no "...: Flux 3, Flux 2 ..."; user 6.11.)
@@ -53,15 +49,21 @@ ADDITIONAL_USE = {
     "birefnet.safetensors": "Cut out window, and Cut out in the reference slots of Multi image edit",  # shown as "(for: ...)", one pair of brackets (user 29.11.)
     "rmbg-2.0.safetensors": "Cut out window",
     "sam3.1_multiplex_fp16.safetensors": "Cut out window, select by click",
-    "rmbg3_int8_convrot.safetensors": "Cut out window, glass, hair and smoke; needs ComfyUI 0.46",
+    "rmbg3_int8_convrot.safetensors": "Replace Background, Cut out window; needs ComfyUI 0.46",
+    # RMBG-3.0's own two files; some models list them too, but the Cut out window points to this page
+    "qwen3vl_4b_int8_convrot.safetensors": "RMBG-3.0 in Replace Background and the Cut out window",
+    "flux2-vae.safetensors": "RMBG-3.0 in Replace Background and the Cut out window",
 }
 ADDITIONAL_KINDS = {"bg_removal": "Cut out", "preview": "Live preview", "checkpoint": "Cut out"}
-# files of a tool that works with every model and belongs to no model's list (Pick object, 25.11.): the "Additional" page
-# lists them although no model names them
-TOOL_FILES = (
-    "sam3.1_multiplex_fp16.safetensors",
-    "rmbg3_int8_convrot.safetensors",
-)  # + RMBG-3.0 of the Cut out window (30.11.)
+# every file of the Cut out window's tools: the "Additional" page lists them whether or not a model names them
+TOOL_FILES = ("sam3.1_multiplex_fp16.safetensors", *CUTOUT_FILES["rmbg3"])
+# the Cut out files of that page by model, in the order of the Cut out window's tabs
+CUTOUT_GROUPS = (
+    ("SAM 3", ("sam3.1_multiplex_fp16.safetensors",)),
+    ("BiRefNet", CUTOUT_FILES["birefnet"]),
+    ("RMBG-2.0", CUTOUT_FILES["rmbg2"]),
+    ("RMBG-3.0", CUTOUT_FILES["rmbg3"]),
+)
 KIND_LABEL = {
     "unet": "Diffusion model",
     "clip": "Text encoder",
@@ -71,7 +73,6 @@ KIND_LABEL = {
     "bg_removal": "Background removal",
     "upscale_model": "Upscale model",
     "checkpoint": "Segmentation model",
-    "bundle": "VAE",
 }  # only SAM 3 is a checkpoint (user 29.11.)
 
 
@@ -170,8 +171,11 @@ class ModeSpec:
     requires: tuple = ()  # extra files this mode needs on top of the tab's
     optional: tuple = ()  # files of switches that belong to this mode
     nodes: tuple = ()  # node classes this mode needs (checked against ComfyUI's /object_info)
-    alone: bool = False  # a missing file locks only this mode, not the model (Sketch, user 9.11.); the settings
-    # window and the README list its files with the additional features
+    alone: bool = False  # a missing file or node locks only this mode, not the model: every mode with a LoRA of its own
+    # (27.12.); the settings window and the README list its files with the additional features
+    nodes_lock: bool = (
+        False  # with `alone`: a missing node still locks the model (ComfyUI too old for it, or no ComfyUI-KJNodes)
+    )
 
 
 @dataclass(frozen=True)
@@ -183,6 +187,9 @@ class TabSpec:
 
 _UPS = "flux2-vae.safetensors"
 _IDEO46_LORA = "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors"
+_IDEO46_RESTORE = "Ideogram\\ID4.6_Up_lora.safetensors"
+_IDEO46_OUTPAINT = "Ideogram\\ideogram-4.6-dev-outpaint.safetensors"
+_MOSS_ULTRA = "Moss\\lenovo_moss.safetensors"
 _ULTRA = ("Flux 2\\ultra_real_v4.safetensors",)
 _UPSAMPLER = "qwen3.5_9b_flux3_prompt_upsampler_w4a8.safetensors"
 _TAEF2 = "taef2_decoder.pth"  # live preview of the Flux 2 latent: Flux 2, Flux 3, Fibo, MOSS
@@ -194,9 +201,36 @@ DESCRIBE_FALLBACK = (
 # Sketch (user 9.11.). Flux 3 writes with BFL's upsampler, Qwen with its own qwen3.5 9B w4a8 (16.11. evening), Flux 2 with qwen3vl 4B and an instruction prompt (writer
 # round 10.11., option B). Fibo's Sketch is its edit graph without a writer: no files of its own.
 _SKETCH = ModeSpec(requires=(_UPSAMPLER,), alone=True)
+# Vary Image: the text model that describes the picture, a file the model already uses for something else (its encoder or
+# its prompt writer): no extra download. Z-Image has no such file, for it the best writer is an optional one. The values of Mode.vary were rated with the texts of exactly this file.
+_WRITER_4B = "qwen3vl_4b_int8_convrot.safetensors"
+_WRITER_8B = "qwen3vl_8b_int8_convrot.safetensors"
+VARY_WRITERS = {
+    "flux3": _WRITER_4B,
+    "flux2": _WRITER_4B,
+    "qwen": _WRITER_8B,
+    "fibo": _WRITER_4B,
+    "krea2": _WRITER_4B,
+    "minimax": "qwen3.5_9b_w4a8_gptq.safetensors",
+    "ideogram46": _WRITER_8B,
+    "zimage": "qwen3.5_9b_w4a8_gptq.safetensors",
+}
+# Replace Background: RMBG-3.0 cuts the subject out; without it only this function is grey
+CUT_SUBJECT = CUTOUT_FILES["rmbg3"]
+CUT_SUBJECT_NODES = tuple(cutout_nodes("rmbg3"))
 _CUT_OWN_LLM = ModeSpec(
     optional=("birefnet.safetensors", "rmbg-2.0.safetensors")
 )  # the same without the 9B fallback, for every model: the 9B fallback is no longer listed anywhere (Fibo, Flux 3 and Qwen 6.11., Flux 2 6.11. evening)
+
+# Qwen Remove with PrunaAI's remove LoRA on the Turbo LoRA (remove probe 19.12.: 35 of 40 fault-free good against 28):
+# offered and used only while our own Qwen file runs, not a Turbo variant the user linked (untested with it)
+PRUNA_REMOVE = "qwen\\p_q_image_2.1_remove_object_8_steps_v0.1_comfyui_bf16.safetensors"
+QWEN_TURBO_LORA = "qwen\\qwen_image_2.1_turbo_lora_avg_rank_178_bf16.safetensors"
+QWEN_BASE = "qwen_image_2.1_int8_convrot.safetensors"
+PRUNA_USE = "Better Remove in our tests; the other functions don't use it. Needs the Turbo LoRA."
+BASE_ONLY = {PRUNA_REMOVE: QWEN_BASE}  # files listed only while this file of ours runs (no variant in its place)
+
+PARKED_BACKGROUND = {"flux3": ModeSpec(requires=CUT_SUBJECT, nodes=CUT_SUBJECT_NODES, alone=True)}  # models.py says why
 
 TABS: dict[str, TabSpec] = {
     "flux3": TabSpec(
@@ -210,16 +244,18 @@ TABS: dict[str, TabSpec] = {
             # an empty field. A required file of a mode that is not "alone": missing, the whole model is locked. The describe
             # graph loads it, not the edit workflow (tests/test_detection.py knows the writer files of Remove)
             "remove": ModeSpec(requires=(_UPSAMPLER,)),
-            "outpaint": ModeSpec(requires=("Flux 3\\flux-3-image-klein-outpaint.safetensors",)),
+            "outpaint": ModeSpec(requires=("Flux 3\\flux-3-image-klein-outpaint.safetensors",), alone=True),
             # SeedVR2 pre-cleaning is a switch that starts off: the mode runs without its files (they are optional and the
             # switch is greyed out while they are missing, user 30.10.)
-            # 4x UltraSharp is on by default (user 2.11.), so it is a required file: without it Flux 3 would be locked
+            # 4x UltraSharp is on by default (user 2.11.), so it is a required file
             "upscale": ModeSpec(
                 requires=("Flux 3\\flux-3-image-klein-restore.safetensors", "4x-UltraSharpV2.safetensors"),
                 optional=("seedvr2_3b_int8_convrot.safetensors", "seedvr2_ema_vae_fp16.safetensors"),
+                nodes=("ColorMatch",),
+                alone=True,
             ),
             "refine": ModeSpec(
-                requires=("Flux 3\\flux-3-image-klein-restore.safetensors",)
+                requires=("Flux 3\\flux-3-image-klein-restore.safetensors",), alone=True
             ),  # the Restore LoRA of Upscale, on (user 22.11.)
             "multi_edit": _CUT_OWN_LLM,  # no 9B fallback file in the list (user 6.11.)
             "sketch": _SKETCH,
@@ -234,14 +270,15 @@ TABS: dict[str, TabSpec] = {
                 optional=("qwen3vl_4b_int8_convrot.safetensors",)
             ),  # the prompt writer: Qwen3-VL 4B (user 6.11.; the Flux 3 upsampler before)
             "upscale": ModeSpec(
-                requires=_ULTRA, nodes=("ColorMatch",)
-            ),  # always in tiles, colours matched by KJNodes (user 12.11.): without the pack the model is locked
-            "refine": ModeSpec(requires=_ULTRA),
+                requires=_ULTRA, nodes=("ColorMatch",), alone=True, nodes_lock=True
+            ),  # always in tiles, colours matched by KJNodes (user 12.11.); the pack is a must
+            "refine": ModeSpec(requires=_ULTRA, alone=True),
             "multi_edit": _CUT_OWN_LLM,  # no 9B fallback file in the list (user 6.11.)
             "sketch": ModeSpec(requires=("qwen3vl_4b_int8_convrot.safetensors",), alone=True),  # its writer (10.11.)
             "scribble": ModeSpec(
                 requires=("qwen3vl_4b_int8_convrot.safetensors",), alone=True
             ),  # the tab Scribble on photo: the same workflow and files as Sketch (plan B)
+            "vary": ModeSpec(requires=(VARY_WRITERS["flux2"],), alone=True),  # its prompt writer, as in Sketch
         },
         optional=(_TAEF2,),
     ),
@@ -257,9 +294,10 @@ TABS: dict[str, TabSpec] = {
             "multi_edit": ModeSpec(
                 requires=("qwen3vl_8b_int8_convrot.safetensors",), optional=_CUT_OWN_LLM.optional
             ),  # runs the edit graph; no 9B fallback file in the list (user 6.11.)
-            "remove": ModeSpec(requires=("qwen3vl_8b_int8_convrot.safetensors",)),
+            "remove": ModeSpec(requires=("qwen3vl_8b_int8_convrot.safetensors",), optional=(PRUNA_REMOVE,)),
             "upscale": ModeSpec(requires=("qwen3vl_8b_int8_convrot.safetensors",)),
             "refine": ModeSpec(requires=("qwen3vl_8b_int8_convrot.safetensors",)),
+            "vary": ModeSpec(requires=(VARY_WRITERS["qwen"],)),
             "sketch": ModeSpec(
                 requires=("qwen3vl_8b_int8_convrot.safetensors", "qwen3.5_9b_w4a8_gptq.safetensors"), alone=True
             ),  # its writer w4a8 (16.11. evening, no upsampler)
@@ -272,7 +310,7 @@ TABS: dict[str, TabSpec] = {
     "fibo": TabSpec(
         required=("fibo2_edit_turbo_int8_convrot.safetensors", "qwen3vl_4b_int8_convrot.safetensors", _UPS),
         modes={
-            "upscale": ModeSpec(requires=("4x-UltraSharpV2.safetensors",))
+            "upscale": ModeSpec(requires=("4x-UltraSharpV2.safetensors",), nodes=("ColorMatch",), alone=True)
         },  # no Multi image edit since 5.12.      # "4x UltraSharp first" starts on (user 7.11.): a required file. Fibo describes with its own 4B writer (user 6.11.): the 9B file is not listed
         optional=(_TAEF2,),
     ),
@@ -290,13 +328,11 @@ TABS: dict[str, TabSpec] = {
             "qwen3.5_9b_w4a8_gptq.safetensors",
             "flux2-vae_small.safetensors",
         ),
-        # Text to image starts with the UltraReal LoRA on: a file the start values use is required (user 30.10.)
+        # The UltraReal LoRA is on at the start, but a switch: without the file it is off and grey, MOSS runs
         modes={
-            "txt2img": ModeSpec(requires=("Moss\\lenovo_moss.safetensors",)),
+            "txt2img": ModeSpec(optional=(_MOSS_ULTRA,)),
             # Layout to Image (LB1, 30.11.): the KJNodes builder; an older KJNodes greys out only this function (9A)
-            "layout": ModeSpec(
-                requires=("Moss\\lenovo_moss.safetensors",), nodes=("MossImagePromptBuilderKJ",), alone=True
-            ),
+            "layout": ModeSpec(optional=(_MOSS_ULTRA,), nodes=("MossImagePromptBuilderKJ",), alone=True),
         },
         optional=("Moss\\lora_dmd2.safetensors", _TAEF2),
     ),  # its own required 9B writer describes (6.11.)
@@ -315,6 +351,7 @@ TABS: dict[str, TabSpec] = {
             # Expand (user 4.12.): ausboss' outpaint LoRA, needed by this function only; missing (also when the file
             # linked in the settings is not found), only Expand is locked, MiniMax stays (G47, user 8.12.)
             "outpaint": ModeSpec(requires=("MiniMax\\minimax-h3-image-outpaint.safetensors",), alone=True),
+            "vary": ModeSpec(requires=(VARY_WRITERS["minimax"],), alone=True),  # its prompt writer, optional elsewhere
             # Fill (15.12.): its empty field (way M3) runs with the same LoRA; missing, only Fill is locked as well
             "inpaint": ModeSpec(requires=("MiniMax\\minimax-h3-image-outpaint.safetensors",), alone=True),
         },
@@ -332,9 +369,12 @@ TABS: dict[str, TabSpec] = {
         modes={"txt2img": ModeSpec(nodes=("TextEncodeMingImageEdit",))},
     ),
     # Z-Image Turbo (ZI2, user 3.12.; docs/archiv/z-image.md): DiT int8 ConvRot, text encoder Qwen 3 4B fp8_mixed (user 3.12.:
-    # "fp8"), the Flux 1 VAE ae; core nodes only. Its prompt writer is the same encoder file (TextGenerate): nothing optional
+    # "fp8"), the Flux 1 VAE ae; core nodes only. Its prompt writer is the same encoder file (TextGenerate);
+    # that one reads no pictures, so Vary Image needs a file of its own
     "zimage": TabSpec(
-        required=("z_image_turbo_int8_convrot.safetensors", "qwen_3_4b_fp8_mixed.safetensors", "ae.safetensors")
+        required=("z_image_turbo_int8_convrot.safetensors", "qwen_3_4b_fp8_mixed.safetensors", "ae.safetensors"),
+        optional=(VARY_WRITERS["zimage"],),
+        modes={"vary": ModeSpec(requires=(VARY_WRITERS["zimage"],), alone=True)},
     ),
     # Anima (IA2, 3.12.) runs in Custom model since CM5 (user 4.12.): no tab, no download; the user brings its files
     # Ideogram 4 (LB3, user 30.11.): two int8 ConvRot models, the Qwen3-VL 8B int8 encoder of Qwen Image, the Flux 2 VAE; the
@@ -356,34 +396,64 @@ TABS: dict[str, TabSpec] = {
     # VAE; the Magic Prompt and Snapback nodes are core since ComfyUI 0.48 (an older ComfyUI locks the model and says to update)
     "ideogram46": TabSpec(
         required=("ideogram_4.6_int8_convrot.safetensors", "qwen3vl_8b_int8_convrot.safetensors", _UPS),
-        # the Magic Prompt LoRA: every function with the writer; Layout to Image sends the builder's JSON without it
+        # the Magic Prompt LoRA: every function with the writer; Layout to Image, Vary, Expand and Upscale run without it
         modes={
-            "txt2img": ModeSpec(requires=(_IDEO46_LORA,), nodes=("Ideogram46MagicPrompt", "Ideogram4Scheduler")),
+            "txt2img": ModeSpec(
+                requires=(_IDEO46_LORA,),
+                nodes=("Ideogram46MagicPrompt", "Ideogram4Scheduler"),
+                alone=True,
+                nodes_lock=True,
+            ),
             "edit": ModeSpec(
-                requires=(_IDEO46_LORA,), nodes=("Ideogram46MagicPrompt", "Ideogram46Snapback", "ReferenceMultiLatent")
+                requires=(_IDEO46_LORA,),
+                nodes=("Ideogram46MagicPrompt", "Ideogram46Snapback", "ReferenceMultiLatent"),
+                alone=True,
+                nodes_lock=True,
             ),
             "inpaint": ModeSpec(
-                requires=(_IDEO46_LORA,), nodes=("Ideogram46MagicPrompt", "Ideogram46Snapback", "ReferenceMultiLatent")
+                requires=(_IDEO46_LORA,),
+                nodes=("Ideogram46MagicPrompt", "Ideogram46Snapback", "ReferenceMultiLatent"),
+                alone=True,
+                nodes_lock=True,
             ),
             "multi_edit": ModeSpec(
                 requires=(_IDEO46_LORA,),
                 optional=_CUT_OWN_LLM.optional,
                 nodes=("Ideogram46MagicPrompt", "Ideogram46Snapback", "ReferenceMultiLatent"),
+                alone=True,
+                nodes_lock=True,
             ),
             **{
                 k: ModeSpec(
                     requires=(_IDEO46_LORA,),
                     nodes=("Ideogram46MagicPrompt", "Ideogram46Snapback", "ReferenceMultiLatent"),
+                    alone=True,
+                    nodes_lock=True,
                 )
-                for k in ("remove", "outpaint")
-            },  # the Edit graph too (user 10.12.)
+                for k in ("remove", "sketch", "scribble")
+            },  # the Edit graph too (user 10.12.; Sketch and Scribble 20.12.)
             "layout": ModeSpec(nodes=("Ideogram4PromptBuilderKJ", "Ideogram4Scheduler")),
+            "vary": ModeSpec(nodes=("Ideogram4Scheduler", "TextGenerate")),  # its own encoder describes
+            "outpaint": ModeSpec(
+                requires=(_IDEO46_OUTPAINT,), nodes=("Ideogram4Scheduler", "ReferenceMultiLatent"), alone=True
+            ),
+            # alone: the LoRA comes from a single author and may go away, the model stays usable without it
+            "upscale": ModeSpec(
+                requires=(_IDEO46_RESTORE,),
+                nodes=("Ideogram4Scheduler", "ReferenceMultiLatent", "ColorMatch"),
+                alone=True,
+            ),
+            "background": ModeSpec(
+                requires=(_IDEO46_LORA, *CUT_SUBJECT),
+                nodes=("Ideogram46MagicPrompt", "Ideogram46Snapback", "ReferenceMultiLatent", *CUT_SUBJECT_NODES),
+                alone=True,
+            ),
         },
     ),
-    # Kandinsky ImageSR 2.0 (user 15.12.; kandinsky.py): Upscale and Refine Image, through its official node pack
+    # Kandinsky ImageSR 2.0 (user 15.12.; kandinsky.py): Upscale and Refine Image, ComfyUI's own nodes since 0.50
     kandinsky.KEY: TabSpec(
-        required=(kandinsky.STANDARD, *kandinsky.BUNDLE_FILES),
-        modes={m: ModeSpec(nodes=(kandinsky.LOADER, kandinsky.UPSCALER)) for m in ("upscale", "refine")},
+        required=(kandinsky.STANDARD, kandinsky.VAE),
+        modes={m: ModeSpec(nodes=kandinsky.NODES) for m in ("upscale", "refine")},
     ),
     # SDXL (SX3, user 30.11.): no fixed files, any SDXL checkpoint counts (ANY_CHECKPOINT, inventory.tab_status); only the
     # live preview decoder of the SDXL latent is optional (user 3.12.: "taesdxl ... in preview modellliste geben")
@@ -431,6 +501,12 @@ def mode_alone(key: str, mode: str) -> bool:
     """True when a missing file of this mode greys out only the mode (ModeSpec.alone), not the whole model."""
     t = TABS.get(key)
     return bool(t and mode in t.modes and t.modes[mode].alone)
+
+
+def mode_nodes_lock(key: str, mode: str) -> bool:
+    """True when a missing node of this mode locks the model all the same (ModeSpec.nodes_lock)."""
+    t = TABS.get(key)
+    return bool(t and mode in t.modes and t.modes[mode].nodes_lock)
 
 
 def mode_optional(key: str, mode: str) -> tuple:
@@ -482,20 +558,38 @@ DESCRIBE_NAMES = {  # short names of the text models (tests/live_remove_name.py)
 _DESCRIBES = "Describe Canvas, Describe Multi Image Slot"
 _ENHANCE_DESCRIBE = f"Enhance my Prompt with LLM, {_DESCRIBES}"
 _SKETCHES = "Sketch to image, Scribble on photo, Scribble with reference"  # Scribble with reference: the same files (user 28.11., README check W6)
+_BACKGROUND = "Replace Background"
 FEATURE_USE_BY_MODEL = {
+    "ideogram46": {
+        _IDEO46_LORA: "all functions except Layout to Image, Vary Image, Expand Image and Upscale",
+        _IDEO46_OUTPAINT: "Expand Image",
+        _IDEO46_RESTORE: "Upscale",
+        "rmbg3_int8_convrot.safetensors": _BACKGROUND,
+        "qwen3vl_4b_int8_convrot.safetensors": _BACKGROUND,  # RMBG-3.0's text encoder
+    },
     "flux3": {
+        "rmbg3_int8_convrot.safetensors": _BACKGROUND,
         _UPSAMPLER: f"{_ENHANCE_DESCRIBE}, {_SKETCHES}",  # a standard file since Remove needs it (16.11.); README: also "Remove"
         "seedvr2_3b_int8_convrot.safetensors": "SeedVR2 pre-cleaning in Upscale",
         "seedvr2_ema_vae_fp16.safetensors": "SeedVR2 pre-cleaning in Upscale",
+        "Flux 3\\flux-3-image-klein-outpaint.safetensors": "Expand Image",
+        "Flux 3\\flux-3-image-klein-restore.safetensors": "Upscale, Refine Image",
+        "4x-UltraSharpV2.safetensors": "Upscale",
     },
-    "flux2": {"qwen3vl_4b_int8_convrot.safetensors": f"{_ENHANCE_DESCRIBE}, {_SKETCHES}"},
+    "flux2": {
+        "qwen3vl_4b_int8_convrot.safetensors": f"{_ENHANCE_DESCRIBE}, {_SKETCHES}, Vary Image",
+        _ULTRA[0]: "Upscale, Refine Image",
+    },
     "qwen": {
         "qwen3.5_9b_w4a8_gptq.safetensors": f"{_ENHANCE_DESCRIBE}, {_SKETCHES}",  # Sketch writer since 16.11. evening
         "qwen\\qwen_image_2.1_turbo_lora_avg_rank_178_bf16.safetensors": "Turbo LoRA",
+        PRUNA_REMOVE: PRUNA_USE,
     },
-    "moss": {"Moss\\lora_dmd2.safetensors": "Turbo LoRA"},
+    "moss": {"Moss\\lora_dmd2.safetensors": "Turbo LoRA", _MOSS_ULTRA: "UltraReal LoRA (more realistic photos)"},
+    "fibo": {"4x-UltraSharpV2.safetensors": "Upscale"},
+    "zimage": {"qwen3.5_9b_w4a8_gptq.safetensors": "Vary Image"},
     "minimax": {
-        "qwen3.5_9b_w4a8_gptq.safetensors": _ENHANCE_DESCRIBE,  # optional since 17.11. (the writer starts off everywhere)
+        "qwen3.5_9b_w4a8_gptq.safetensors": f"{_ENHANCE_DESCRIBE}, Vary Image",  # optional since 17.11. (the writer starts off everywhere)
         "MiniMax\\minimax-h3-image-outpaint.safetensors": "Expand Image, Fill Selection",
     },  # Expand (G47, 8.12.), Fill (15.12.)
 }
@@ -509,7 +603,7 @@ FEATURE_USE = {
     "birefnet.safetensors": "Cut out (BiRefNet)",
     "rmbg-2.0.safetensors": "Cut out (RMBG-2.0)",
     "sam3.1_multiplex_fp16.safetensors": "Cut out (SAM 3, select by click)",
-    "rmbg3_int8_convrot.safetensors": "Cut out (RMBG-3.0)",
+    "rmbg3_int8_convrot.safetensors": "Cut out (RMBG-3.0), Replace Background",
 }
 
 
@@ -527,10 +621,11 @@ GGUF_PAGES = {
     "flux2": "https://huggingface.co/unsloth/FLUX.2-klein-9B-GGUF",
 }
 
+CORE = "ComfyUI itself"  # how a pack below starts whose nodes come with a newer ComfyUI
 # node class prefix -> (pack, where to get it). Only what the shipped workflows use.
+KJ_NODE = "ColorMatch"  # by this class PxC sees whether ComfyUI-KJNodes is installed
 NODE_PACKS = (
-    (kandinsky.LOADER, *kandinsky.PACK),  # Kandinsky ImageSR 2.0 (15.12.): its own pack, until ComfyUI has the nodes
-    (kandinsky.UPSCALER, *kandinsky.PACK),
+    *((n, *kandinsky.NEEDS) for n in kandinsky.NODES),
     ("SeedVR2", "ComfyUI itself (SeedVR2 nodes): update ComfyUI", "https://github.com/comfyanonymous/ComfyUI"),
     (
         "TextEncodeMingImageEdit",
@@ -545,6 +640,21 @@ NODE_PACKS = (
     (
         "DualModelGuider",
         "ComfyUI itself (Ideogram 4 nodes, 0.46 or newer): update ComfyUI",
+        "https://github.com/comfyanonymous/ComfyUI",
+    ),
+    (
+        "Ideogram46",
+        "ComfyUI itself (Ideogram 4.6 nodes, 0.48 or newer): update ComfyUI",
+        "https://github.com/comfyanonymous/ComfyUI",
+    ),
+    (
+        "TextGenerateV2",
+        "ComfyUI itself (text model nodes, 0.46 or newer): update ComfyUI",
+        "https://github.com/comfyanonymous/ComfyUI",
+    ),
+    (
+        "TextEncodeFibo2",
+        "ComfyUI itself (Fibo 2.0 nodes, 0.46 or newer): update ComfyUI",
         "https://github.com/comfyanonymous/ComfyUI",
     ),
     (
@@ -569,8 +679,8 @@ NODE_PACKS = (
     ),  # Flux 3 Upscale, Flux 2 Upscale (always tiles; locks Flux 2 without the pack) and Fibo Upscale tiles: colours back to your picture
 )
 # GrowMaskWithBlur (KJNodes) and MaskBoundingBox+ (ComfyUI_essentials) were listed here but no workflow uses them (11.11.,
-# docs/archiv/befunde-11-11.md section 2); the only custom node packs are ComfyUI-KJNodes and kandinsky-imagesr (15.12.;
-# tests/test_upscale_std.py).
+# docs/archiv/befunde-11-11.md section 2); the only custom node pack is ComfyUI-KJNodes
+# (tests/test_upscale_std.py).
 
 
 def node_pack(cls: str) -> tuple[str, str] | None:

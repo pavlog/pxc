@@ -10,9 +10,29 @@ from __future__ import annotations
 
 import sys
 
-from .gui_common import *  # noqa: F401,F403
+from .gui_common import (
+    BG,
+    BUILTIN,
+    ERR_BADGE_PX,
+    FN_NAMES,
+    SHORT_MODES,
+    WINDOW_BORDER,
+    BridgeError,
+    Path,
+    Tooltip,
+    focus_frame,
+    focus_on_click,
+    font,
+    idle,
+    later,
+    os,
+    stay_above,
+    threading,
+    tk,
+    ttk,
+)
 from .gui_common import __all__ as _ALL  # noqa: F401
-from . import hostos, icons, inventory, jobqueue, savefile, winlink
+from . import colorprofile, hostos, icons, inventory, jobqueue, savefile, winlink, x11link
 from .gui_theme import SMALL_ICON_PX
 
 # the sub-windows' header icons (G49, user 9.12.): the lock at about 75 %, the minimise line at about 90 % of PxC's own
@@ -400,15 +420,15 @@ class BatchMixin:
 
     # ---------- a small window in the look of the settings window ----------
 
-    def _small_window(self, title: str, on_close, at: str = "", keys: bool = True):
+    def _small_window(self, title: str, on_close, at: str = "", keys: bool = True, hidden: bool = False):
         """A Toplevel like the settings window: no title bar, no blue line on top (user 22.11.), the title and an X (dragging the header
         moves it). Returns (window, body frame). `at`: "settings" opens it where the settings window opens (the queue,
         user 12.11.); "menu" keeps it hidden until the caller has filled it and calls _place_at_menu (the batch window);
         "" a little inside the plugin window (the dry run); "beside" keeps it hidden like "menu" until _place_beside shows it
         next to the plugin window (the close question, user 27.11.). `keys`: Q, A, C and L work in it as in the plugin
-        window (G19, user 3.12.); not in the close question."""
+        window (G19, user 3.12.); not in the close question. `hidden`: the caller shows it itself."""
         win = tk.Toplevel(self.root, **hostos.TOP_KW)
-        if at in ("menu", "beside"):
+        if hidden or at in ("menu", "beside"):
             win.withdraw()  # its height is known only once it is filled: no flash at a wrong place
         win.title(title)
         hostos.frameless(win)  # macOS: a normal window without title bar (8.12.)
@@ -434,6 +454,7 @@ class BatchMixin:
 
         def move(e):
             if "pos" in drag:
+                x11link.moved_by_hand(win)
                 win._pcc_moved = True  # moved by hand: _place_at_menu no longer keeps its bottom edge in place
                 win.geometry(f"+{e.x_root - drag['pos'][0]}+{e.y_root - drag['pos'][1]}")
                 self._small_lock_remember(win)
@@ -528,7 +549,7 @@ class BatchMixin:
                 continue
             try:
                 if win.winfo_ismapped():
-                    win.geometry(f"+{win.winfo_x() + now[0] - was[0]}+{win.winfo_y() + now[1] - was[1]}")
+                    x11link.move_by(win, now[0] - was[0], now[1] - was[1])
             except tk.TclError:
                 pass
 
@@ -698,6 +719,9 @@ class BatchMixin:
         order = [w for w in getattr(self, "_z_order", []) if w is not win and self._alive(w)]
         self._z_order = order + [win]
 
+    # the questions stay in front of the other small windows, the close question on top
+    QUESTIONS = ("_ask_win", "_close_dlg")
+
     def _front_order(self) -> list:
         """The small windows and the settings window, front first: the one opened or clicked last in front ("das zuletzt
         geöffnete fenster soll vorne stehen"), the close question always on top ("are you sure soll immer vor anderen
@@ -710,10 +734,11 @@ class BatchMixin:
         known = [w for w in getattr(self, "_z_order", []) if w in wins]
         self._z_order = known
         order = list(reversed([w for w in wins if w not in known] + known))  # windows never noted go to the back
-        ask = getattr(self, "_close_dlg", None)
-        if ask in order:
-            order.remove(ask)
-            order.insert(0, ask)
+        for name in self.QUESTIONS:
+            ask = getattr(self, name, None)
+            if ask in order:
+                order.remove(ask)
+                order.insert(0, ask)
         return order
 
     def _stack_small(self) -> bool:
@@ -745,7 +770,8 @@ class BatchMixin:
         def clicked(e=None):
             if getattr(self, "_z_order", [None])[-1:] != [win]:
                 self._note_front(win)
-            if self._alive(getattr(self, "_close_dlg", None)) and win is not self._close_dlg:
+            asks = [getattr(self, name, None) for name in self.QUESTIONS]
+            if any(self._alive(w) and w is not win for w in asks):
                 idle(win, self._stack_small)  # after Windows has activated the clicked window
                 later(
                     win, 150, self._stack_small
@@ -774,6 +800,7 @@ class BatchMixin:
                     "_layout_win",
                     "_color_win",
                     "_close_dlg",
+                    "_ask_win",
                     "_choice_win",
                     "_load_win",
                     "_cp_del_win",
@@ -1169,7 +1196,7 @@ class BatchMixin:
             self.lbl_batch_count.pack(side="left", padx=(8, 0))
             Tooltip(
                 self.lbl_batch_count,
-                "Skipped: files that are no PNG, JPG or WebP picture, and results of an earlier batch "
+                "Skipped: files that are not PNG, JPG or WebP pictures, and results of an earlier batch "
                 "(_upscaled, _refined, _edited).",
             )
             self.lbl_batch_src = ttk.Label(
@@ -1340,6 +1367,7 @@ class BatchMixin:
             lambda: self._dry_finish() if getattr(self, "b_dry_start", None) is not None else self._dry_cancel(),
             at="menu",
         )  # where the batch window was (user 13.11.)
+        focus_frame(win)
         self._dry_dlg = win
         self.b_dry_start = self.b_dry_cancel = self.b_dry_close = None
         try:
@@ -1377,7 +1405,9 @@ class BatchMixin:
             from PIL import ImageOps
 
             try:
-                shown = ImageOps.contain(im.convert("RGBA"), (self._px(THUMB_PX), self._px(THUMB_PX)))
+                shown = ImageOps.contain(
+                    colorprofile.as_srgb(im).convert("RGBA"), (self._px(THUMB_PX), self._px(THUMB_PX))
+                )
                 self._dry_photo = icons.photo(self.root, None, "", 0, image=shown)
             except Exception:
                 self._dry_photo = None

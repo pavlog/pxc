@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from PIL import Image, ImageChops, ImageFilter
+from .maskgrow import rank_filter
 
 
 @dataclass
@@ -205,9 +206,7 @@ def native_base(w: int, h: int, base: int, cap_mp: float) -> float:
 
 def prepare_mask(mask: Image.Image, grow: int, blur: int) -> Image.Image:
     """Mask for the model: grown and blurred a little so the generation overlaps the edge."""
-    m = mask.convert("L")
-    if grow > 0:
-        m = m.filter(ImageFilter.MaxFilter(grow * 2 + 1))
+    m = rank_filter(mask.convert("L"), ImageFilter.MaxFilter, grow)
     if blur > 0:
         m = m.filter(ImageFilter.GaussianBlur(blur))
     return m
@@ -308,6 +307,13 @@ def empty_area(img: Image.Image, mask: Image.Image) -> Image.Image:
     part.paste(tuple(int(v) for v in a[ring].mean(axis=0)), mask=area)
     out.paste(part, (near.x, near.y))
     return out
+
+
+def changed_area(before: Image.Image, after: Image.Image, mask: Image.Image) -> Image.Image:
+    """White where `after` was painted over (the flat colour, the red outline), and on the selection `mask`."""
+    diff = ImageChops.difference(to_rgb(before), to_rgb(after)).split()
+    most = ImageChops.lighter(ImageChops.lighter(diff[0], diff[1]), diff[2]).point(lambda v: 255 if v > 8 else 0)
+    return ImageChops.lighter(most, hard(mask))
 
 
 def blend_noise_mask(mask: Image.Image, size: tuple[int, int]) -> Image.Image:
@@ -497,7 +503,13 @@ def outside_changed(gen: Image.Image, ref: Image.Image, outside: Image.Image, le
 
 
 DRIFT_MAX = 0.015  # a larger move (share of the shorter side) is no drift but another picture: left as it is
+FAR_MAX = 0.03  # the same for a model that enlarges the whole picture a little (MiniMax), measured by far_drift
+FAR_SIDE = (
+    700  # px: the shorter side it is measured at; a small picture shows a coarse move more surely than a large one
+)
 DRIFT_MIN = 0.3  # px: a smaller one is not worth a second resampling
+DRIFT_MOVE_TILES = 6  # tiles that must agree on a plain move when a stretch cannot be measured
+DRIFT_INSIDE_TILES = 8  # inside the selection more must agree: part of it is new content
 DRIFT_FIT = 0.6  # px: how well the fit must explain the measured moves (median)
 
 
@@ -518,12 +530,62 @@ def _tile_shift(a: np.ndarray, b: np.ndarray, win: np.ndarray) -> tuple[float, f
     return -float((x - w if x > w / 2 else x) + sx), -float((y - h if y > h / 2 else y) + sy), float(r.max())
 
 
-def outside_drift(gen: Image.Image, ref: Image.Image, mask: Image.Image) -> "tuple[np.ndarray, np.ndarray] | None":
+def outside_drift(gen: Image.Image, ref: Image.Image, mask: Image.Image, far: bool = False) -> "tuple | None":
     """How an editing model moved or stretched the picture around the selection (`mask`, white): (cx, cy), the move in px of
     `gen` at (x, y) = c[0] + c[1] (x - w/2) + c[2] (y - h/2). None when there is none, or when it cannot be measured safely
-    (little texture around the selection, a changed picture). Qwen Fill 7.12.: up to 3 px of 1056, measured to about 0.1."""
-    fit = drift_fit(gen, ref, mask)
+    (little texture around the selection, a changed picture). Qwen Fill 7.12.: up to 3 px of 1056, measured to about 0.1.
+    `far`: where that finds nothing safe, far_drift looks for a larger one."""
+    # what shows is how the redrawn inside meets the photo at the selection edge: measure there first where the photo's
+    # background is still seen inside (Remove); the border outside can move another way, or not at all
+    fit = inside_fit(gen, ref, mask)
+    if fit["state"] not in ("moved", "still"):
+        fit = drift_fit(gen, ref, mask)
+    if far and fit["state"] not in ("moved", "still"):
+        return far_drift(gen, ref, mask)
     return (fit["cx"], fit["cy"]) if fit["state"] == "moved" else None
+
+
+def far_drift(gen: Image.Image, ref: Image.Image, mask: Image.Image) -> "tuple[np.ndarray, np.ndarray] | None":
+    """outside_drift for moves up to FAR_MAX, in px of `gen`. Only the full fit counts: tiles on all sides, agreeing.
+    None too when the border it leaves open lies in the selection: photo_border cannot fill it there."""
+    k = min(1.0, FAR_SIDE / min(gen.size))
+    small = gen.resize((round(gen.width * k), round(gen.height * k)), Image.Resampling.LANCZOS)
+    fit = drift_fit(small, ref, mask, FAR_MAX)
+    if fit["state"] != "moved" or fit.get("move_only"):
+        return None
+    kx, ky = gen.width / small.width, gen.height / small.height
+    drift = fit["cx"] * (kx, 1.0, kx / ky), fit["cy"] * (ky, ky / kx, 1.0)
+    empty = ImageChops.invert(_moved_in(mask.size, _undo_data(mask.size, drift, gen.size)))
+    return None if ImageChops.multiply(empty, mask.convert("L")).getbbox() else drift
+
+
+def inside_fit(gen: Image.Image, ref: Image.Image, mask: Image.Image) -> dict:
+    """A plain move measured inside the selection, where the photo's background is still seen in `gen` (Remove: around
+    the object). Same states as drift_fit; tiles that show the new content do not correlate and drop out."""
+    w, h = gen.size
+    a = np.asarray(ref.convert("L").resize((w, h), Image.Resampling.LANCZOS), dtype=np.float64)
+    b = np.asarray(gen.convert("L"), dtype=np.float64)
+    side = min(w, h)
+    sel = np.asarray(mask.convert("L").resize((w, h), Image.Resampling.BILINEAR)) > 128
+    pts = _inside_tiles(a, b, ~grow_square(~sel, max(3, side // 50) * 2 + 1), side)
+    if len(pts) < DRIFT_INSIDE_TILES:
+        return {"state": "few", "tiles": len(pts)}
+    return _move_fit(np.array(pts), DRIFT_MAX * side)
+
+
+def _inside_tiles(a: np.ndarray, b: np.ndarray, inner: np.ndarray, side: int) -> list:
+    """(x, y, dx, dy) of every textured tile wholly inside `inner` that `b` shows moved against `a`."""
+    s = max(32, side // 16) // 2 * 2
+    win = np.outer(np.hanning(s), np.hanning(s))
+    pts = []
+    for y in range(0, a.shape[0] - s + 1, s // 4):
+        for x in range(0, a.shape[1] - s + 1, s // 4):
+            if not inner[y : y + s, x : x + s].all() or a[y : y + s, x : x + s].std() < 4:
+                continue
+            dx, dy, sure = _tile_shift(a[y : y + s, x : x + s], b[y : y + s, x : x + s], win)
+            if sure > 0.2 and max(abs(dx), abs(dy)) < DRIFT_MAX * side:
+                pts.append((x, y, dx, dy))
+    return pts
 
 
 def grow_square(a: np.ndarray, size: int) -> np.ndarray:
@@ -545,9 +607,9 @@ def grow_square(a: np.ndarray, size: int) -> np.ndarray:
     return out
 
 
-def drift_fit(gen: Image.Image, ref: Image.Image, mask: Image.Image) -> dict:
+def drift_fit(gen: Image.Image, ref: Image.Image, mask: Image.Image, most: float = DRIFT_MAX) -> dict:
     """The measurement of outside_drift: "state" is "moved", "still", "unclear" (the moves do not fit together), "large" (more
-    than DRIFT_MAX) or "few" (not enough to measure); "tiles", and where it was measured "px" (the largest move, at a
+    than `most`) or "few" (not enough to measure); "tiles", and where it was measured "px" (the largest move, at a
     corner), "left" (the median move the fit does not explain), "cx" and "cy"."""
     w, h = gen.size
     a = np.asarray(ref.convert("L").resize((w, h), Image.Resampling.LANCZOS), dtype=np.float64)
@@ -559,7 +621,7 @@ def drift_fit(gen: Image.Image, ref: Image.Image, mask: Image.Image) -> dict:
     )  # = MaxFilter(grow), > 8
     s = max(32, side // 8)
     win = np.outer(np.hanning(s), np.hanning(s))
-    limit = DRIFT_MAX * side
+    limit = most * side
     pts = []
     for y in range(0, h - s + 1, s // 2):
         for x in range(0, w - s + 1, s // 2):
@@ -568,11 +630,12 @@ def drift_fit(gen: Image.Image, ref: Image.Image, mask: Image.Image) -> dict:
             dx, dy, sure = _tile_shift(a[y : y + s, x : x + s], b[y : y + s, x : x + s], win)
             if sure > 0.12 and max(abs(dx), abs(dy)) < limit:
                 pts.append((x + s / 2 - w / 2, y + s / 2 - h / 2, dx, dy))
-    if len(pts) < 12:
+    if len(pts) < DRIFT_MOVE_TILES:
         return {"state": "few", "tiles": len(pts)}
     q = np.array(pts)
-    if np.ptp(q[:, 0]) < w * 0.4 or np.ptp(q[:, 1]) < h * 0.4:  # all on one side: the other side would be a guess
-        return {"state": "few", "tiles": len(pts)}
+    if len(pts) < 12 or np.ptp(q[:, 0]) < w * 0.4 or np.ptp(q[:, 1]) < h * 0.4:
+        # all on one side (the selection fills the crop one way): a stretch would be a guess, a plain move is not
+        return _move_fit(q, limit)
     m = np.c_[np.ones(len(q)), q[:, 0], q[:, 1]]
     weight = np.ones(len(q))
     for _ in range(10):  # outliers (a changed cloud) lose their weight
@@ -587,14 +650,26 @@ def drift_fit(gen: Image.Image, ref: Image.Image, mask: Image.Image) -> dict:
     return {"state": state, "tiles": len(pts), "px": far, "left": left, "cx": cx, "cy": cy}
 
 
-def undo_drift(im: Image.Image, drift: "tuple[np.ndarray, np.ndarray]", measured: tuple[int, int]) -> Image.Image:
-    """`im` (the result in any size) with the move of outside_drift, measured at the size `measured`, taken back."""
-    (w, h), (mw, mh) = im.size, measured
+def _move_fit(q: np.ndarray, limit: float) -> dict:
+    """drift_fit for tiles on one side or too few for a stretch: the median move, "few" when they disagree."""
+    dx, dy = float(np.median(q[:, 2])), float(np.median(q[:, 3]))
+    left = float(np.median(np.hypot(q[:, 2] - dx, q[:, 3] - dy)))
+    far = float(np.hypot(dx, dy))
+    if left > DRIFT_FIT:
+        return {"state": "few", "tiles": len(q), "px": far, "left": left}
+    state = "still" if far < DRIFT_MIN else "large" if far > limit else "moved"
+    cx, cy = np.array([dx, 0.0, 0.0]), np.array([dy, 0.0, 0.0])
+    return {"state": state, "tiles": len(q), "px": far, "left": left, "cx": cx, "cy": cy, "move_only": True}
+
+
+def _undo_data(size: tuple[int, int], drift: "tuple[np.ndarray, np.ndarray]", measured: tuple[int, int]) -> tuple:
+    """The affine transform of undo_drift for a picture of `size`."""
+    (w, h), (mw, mh) = size, measured
     cx, cy = drift
     kx, ky = w / mw, h / mh
     ax = (1 + cx[1], cx[2] * kx / ky, 0.0)
     ay = (cy[1] * ky / kx, 1 + cy[2], 0.0)
-    data = (
+    return (
         ax[0],
         ax[1],
         cx[0] * kx - cx[1] * w / 2 - ax[1] * h / 2,
@@ -602,9 +677,34 @@ def undo_drift(im: Image.Image, drift: "tuple[np.ndarray, np.ndarray]", measured
         ay[1],
         cy[0] * ky - ay[0] * w / 2 - cy[2] * h / 2,
     )
-    moved = im.transform((w, h), Image.Transform.AFFINE, data, Image.Resampling.BICUBIC)
-    inside = Image.new("L", (w, h), 255).transform((w, h), Image.Transform.AFFINE, data, Image.Resampling.NEAREST)
-    return Image.composite(moved, im, inside)  # (a sliver at the border has nothing to move in: as it was)
+
+
+def _moved_in(size: tuple[int, int], data: tuple) -> Image.Image:
+    """White where a transform finds a picture; by the picture's own filter, another rounds the border differently."""
+    return Image.new("L", size, 255).transform(size, Image.Transform.AFFINE, data, Image.Resampling.BICUBIC)
+
+
+def undo_drift(im: Image.Image, drift: "tuple[np.ndarray, np.ndarray]", measured: tuple[int, int]) -> Image.Image:
+    """`im` (the result in any size) with the move of outside_drift, measured at the size `measured`, taken back."""
+    data = _undo_data(im.size, drift, measured)
+    moved = im.transform(im.size, Image.Transform.AFFINE, data, Image.Resampling.BICUBIC)
+    # (a sliver at the border has nothing to move in: as it was)
+    return Image.composite(moved, im, _moved_in(im.size, data))
+
+
+BORDER_SOFT = 6  # px: so far the moved picture fades into the photo at such a border
+
+
+def photo_border(im: Image.Image, photo: Image.Image, mask: Image.Image, drift: tuple, measured: tuple) -> Image.Image:
+    """After undo_drift of a large move: the border that had nothing to move in shows the photo instead of the unmoved
+    picture, which left a visible step. Not in the selection (`mask`, white): there the photo is what was to go."""
+    inside = _moved_in(im.size, _undo_data(im.size, drift, measured))
+    # one pixel more on each side: only an open border fades, not the edge of the picture itself
+    wide = Image.new("L", (im.width + 2, im.height + 2), 255)
+    wide.paste(inside, (1, 1))
+    soft = rank_filter(wide, ImageFilter.MinFilter, BORDER_SOFT).filter(ImageFilter.GaussianBlur(BORDER_SOFT / 3))
+    keep = ImageChops.lighter(soft.crop((1, 1, im.width + 1, im.height + 1)), mask.convert("L"))
+    return Image.composite(im, photo, keep)
 
 
 TONE_BLOCK = 16  # px: the tone is compared in blocks of this size, so a rough texture (asphalt, grass) evens out
@@ -738,6 +838,20 @@ def layer_box(layer: Image.Image) -> "Box | None":
     return Box(box[0], box[1], box[2] - box[0], box[3] - box[1]) if box else None
 
 
+def pruna_ring(img: Image.Image, mask: Image.Image, color: tuple[int, int, int] = (255, 0, 0)) -> Image.Image:
+    """PrunaAI's outline for its remove LoRA (draw_outline.py of the model card): a pure red ring from 2 px outside the
+    selection, 3 px wide (4 px when the short side is over 900 px), in a copy of `img`."""
+    img = img.convert("RGB")
+    m = mask.convert("L").resize(img.size, Image.Resampling.NEAREST).point(lambda v: 255 if v > 127 else 0)
+    gap, w = 2, (3 if min(img.size) <= 900 else 4)
+    ring = ImageChops.subtract(
+        m.filter(ImageFilter.MaxFilter(2 * (gap + w) + 1)), m.filter(ImageFilter.MaxFilter(2 * gap + 1))
+    )
+    out = img.copy()
+    out.paste(color, mask=ring)
+    return out
+
+
 def mark_outline(
     img: Image.Image, mask: Image.Image, width: int = 4, color: tuple[int, int, int] = (255, 0, 0)
 ) -> Image.Image:
@@ -829,7 +943,7 @@ def crop_to_alpha(im: Image.Image, threshold: int = 4) -> Image.Image:
     return im.crop(box) if box and box != (0, 0, im.width, im.height) else im
 
 
-def _box_blur(a: np.ndarray, r: int) -> np.ndarray:
+def box_blur(a: np.ndarray, r: int) -> np.ndarray:
     """Separable box blur of radius r on an HxW or HxWxC float array (cumulative sums: the cost does not grow with r)."""
     n = 2 * r + 1
     for axis in (0, 1):
@@ -866,8 +980,8 @@ def defringe(im: Image.Image, work_side: int = 1024, core_alpha: float = 0.95) -
     out = np.where(core[..., None], small, 0.0)
     wt = core.astype(np.float32)
     for r in (2, 4, 8, 16):
-        num = _box_blur(_box_blur(out * wt[..., None], r), r)
-        den = _box_blur(_box_blur(wt, r), r)
+        num = box_blur(box_blur(out * wt[..., None], r), r)
+        den = box_blur(box_blur(wt, r), r)
         take = (wt < 0.5) & (den > 0.02)
         out = np.where(take[..., None], num / np.maximum(den[..., None], 1e-4), out)
         wt = np.where(take, 1.0, wt)

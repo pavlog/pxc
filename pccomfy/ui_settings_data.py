@@ -11,10 +11,18 @@ from __future__ import annotations
 import difflib
 from pathlib import Path
 
-from . import comfydir, inventory, kandinsky, manifest, namematch, sdxl, sthead
-from .gui_common import *  # noqa: F401,F403
+from . import comfydir, inventory, manifest, namematch, sdxl, sthead
+from .gui_common import (
+    MODE_LABELS,
+    SHORT_MODES,
+    cfgmod,
+    models,
+)
 from .gui_common import __all__ as _ALL  # noqa: F401
 from .ui_downloads import browser_only, site_hint, size_text
+
+
+RUN_AS = {"refscribble": "scribble"}  # a tab that is no mode of its own
 
 
 def lora_use(key: str, name: str) -> str:
@@ -29,13 +37,31 @@ def lora_use(key: str, name: str) -> str:
     return ", ".join(used)
 
 
+def function_files(key: str) -> set:
+    """The files without which some functions of the model are grey while the rest works (manifest: ``alone``)."""
+    return {n for m in models.BY_KEY[key].modes if manifest.mode_alone(key, m) for n in manifest.mode_extra(key, m)}
+
+
+def lost_text(key: str, name: str, required: bool, cover: list) -> str:
+    """The red line under a missing file: what PxC cannot do without it; "" for a file that only a switch needs."""
+    if required:
+        return LOST_MODEL
+    lost = [
+        label
+        for mode, label, state, _tip in cover
+        if state != "none" and name in inventory.mode_files(key, RUN_AS.get(mode, mode))
+    ]
+    return LOST_FUNCTIONS.format(functions=", ".join(lost)) if lost else ""
+
+
 class SettingsDataMixin:
     # ---------- the overlay: content as plain data (tested without Tk) ----------
 
     def _settings_rows(self) -> list[tuple]:
         """The "Models" tab as rows (kind, data), drawn by _settings_draw; no Tk here. Kinds (user 19.11.): "links" (the top row:
         Undo and Reset; no count, choice A), "error" (text, detail), "model" (key, label, state, focus, can be shown), "modes" (key, cover),
-        "download" (key, what is missing), "file" (a dict, see below), "gguf" (url), "node" (class, pack, url), "head" (text),
+        "download" (key, what is missing), "file" (a dict, see below), "gguf" (url), "node" (class, pack, url,
+        what the model cannot do without it), "head" (text), "about" (the line under a heading),
         "stop" (file names). A file row: expected name, path with its folder ("/vae/flux2-vae.safetensors"), kind, found (your
         file's name or None), linked, level (required / optional), size text, download url, found on disk (a path or "")."""
         self._fill_ctx = {
@@ -76,29 +102,29 @@ class SettingsDataMixin:
                     f for f, found, lv in row["files"] if found is None and f.url and not self._dl_done(f)
                 ]  # every file of the package (user 3.11.)
                 direct = [f for f in miss if not browser_only(f)]
-                load, use = direct, ""  # a FLUX.1 VAE that is there already is no download
-                if any(f.name == kandinsky.VAE for f in direct) and (vaes := self._flux_vaes()):
-                    load = [f for f in direct if f.name != kandinsky.VAE]
-                    if not load and len(direct) == len(miss):  # only that VAE: the button says what it does (G123)
-                        use = Path(vaes[0].replace("\\", "/")).name
+                site = [f for f in miss if browser_only(f)]
+                single = function_files(row["key"])
+                optional = {f.name for f, _found, lv in row["files"] if lv != "required" and f.name not in single}
+                cover = self._mode_cover(row["key"])
+                state = row["status"].state
+                if state == "ready" and any(c[2] == "missing" for c in cover):
+                    state = "partial"
                 # the head: mark, name, state and "Show in PxC" in one line (user 19.11.); the last value: can it be shown
                 rows.append(
                     (
                         "model",
                         row["key"],
                         row["label"],
-                        row["status"].state,
+                        state,
                         row["key"] == self._settings_focus,
                         row["status"].state != "missing",
                     )
                 )
-                rows.append(("modes", row["key"], self._mode_cover(row["key"])))  # small tiles (user 19.11.)
+                rows.append(("modes", row["key"], cover))  # small tiles (user 19.11.)
                 # a missing node pack stands at the top of the page, before the files (user 16.12.: "er darf das nicht übersehen")
-                if row["note"]:  # ComfyUI on another computer: what PxC cannot check there (Kandinsky)
-                    rows.append(("node", "", row["note"], ""))
-                for c in row["status"].nodes:
+                for c in self._page_nodes(row):
                     pack = manifest.node_pack(c)
-                    rows.append(("node", c, pack[0] if pack else "", pack[1] if pack else ""))
+                    rows.append(("node", c, *(pack or ("", "")), self._node_lost(row, pack, cover)))
                 if miss:  # the one blue button of the page (user 19.11.)
                     rows.append(
                         (
@@ -106,40 +132,46 @@ class SettingsDataMixin:
                             row["key"],
                             {
                                 "count": len(direct),
-                                "site": len(miss) - len(direct),
-                                "size": size_text(sum(f.size for f in load)),
-                                "use": use,
+                                "site": len(site),
+                                "size": size_text(sum(f.size for f in direct)),
+                                "optional": size_text(n)
+                                if (n := sum(f.size for f in direct if f.name in optional))
+                                else "",
+                                "site_size": size_text(sum(f.size for f in site)) if site else "",
                             },
                         )
                     )
                 needed = [x for x in row["files"] if x[2] == "required"]
-                extra = [x for x in row["files"] if x[2] != "required"]
+                some = [x for x in row["files"] if x[2] != "required" and x[0].name in single]
+                extra = [x for x in row["files"] if x[2] != "required" and x[0].name not in single]
                 if row["key"] in manifest.ANY_CHECKPOINT:  # SDXL (SX4): its checkpoint rows instead of fixed files
                     rows.append(("head", CHECKPOINTS_HEAD))
                     rows.append(("sdxl", self._sdxl_rows()))
                 else:
                     rows.append(("head", REQUIRED_HEAD))
                 last_unet = max((i for i, x in enumerate(needed) if x[0].kind == "unet"), default=-1)
-                small = [x for x in needed if x[0].name in kandinsky.SETTINGS_FILES]
                 for i, (f, found, level) in enumerate(needed):
-                    if (f, found, level) in small:
-                        continue
                     data = self._file_data(f, found, level)
                     if f.kind == "lora":  # the functions that need it, short, after its kind (user 28.11.)
                         data["feature"] = lora_use(row["key"], f.name)
+                    data["lost"] = "" if found is not None else lost_text(row["key"], f.name, True, cover)
                     rows.append(("file", data))
                     if (
                         i == last_unet and row["key"] in manifest.GGUF_PAGES
                     ):  # under the main model's weights (user 5.11.)
                         rows.append(("gguf", manifest.GGUF_PAGES[row["key"]]))
-                if (
-                    small
-                ):  # Kandinsky's three small settings files: one row, one button, apart from its VAE (user 15.12.)
-                    rows.append(("group", row["key"], self._group_data(small)))
+                if some:  # missing, they cost some functions: each says which
+                    rows.append(("head", FUNCTIONS_HEAD))
+                for f, found, _level in some:
+                    data = self._file_data(f, found, "function")
+                    data["feature"] = manifest.feature_use(row["key"], f.name)
+                    data["lost"] = "" if found is not None else lost_text(row["key"], f.name, False, cover)
+                    rows.append(("file", data))
                 if (
                     extra
                 ):  # the files of the extra features, apart from the ones the standard settings need (user 2.11.)
                     rows.append(("head", OPTIONAL_HEAD))
+                    rows.append(("about", OPTIONAL_NOTE))
                     for f, found, level in extra:  # what each file is for, in brackets after it (user 16.11.)
                         rows.append(
                             (
@@ -151,14 +183,17 @@ class SettingsDataMixin:
                             )
                         )
                 rows.append(("stop", [f.name for f, _fd, _lv in row["files"]]))
-            rows.append(("head", ADDITIONAL_HEAD))
             add_names = []
-            adds = sorted(
-                self.inv.additional_rows(), key=lambda r: r[0].kind == "preview"
-            )  # Cut out first, then preview
+            place = {n: (i, k) for i, (_t, names) in enumerate(manifest.CUTOUT_GROUPS) for k, n in enumerate(names)}
+            last = (len(manifest.CUTOUT_GROUPS), 0)  # the preview decoders, after the cut-out models
+            adds = sorted(self.inv.additional_rows(), key=lambda r: place.get(r[0].name, last))
+            group = None
             for f, found, use, keys in adds:
-                if f.kind == "preview" and rows[-1] != ("head", PREVIEW_HEAD) and ("head", PREVIEW_HEAD) not in rows:
-                    rows.append(("head", PREVIEW_HEAD))
+                i = place.get(f.name, last)[0]
+                if i != group:
+                    group = i
+                    preview = i == last[0]
+                    rows.append(("head", PREVIEW_HEAD if preview else ADDITIONAL_HEAD + manifest.CUTOUT_GROUPS[i][0]))
                 add_names.append(f.name)
                 rows.append(
                     (
@@ -172,6 +207,36 @@ class SettingsDataMixin:
                 )
             rows.append(("stop", add_names))
         return rows
+
+    def _page_nodes(self, row: dict) -> list[str]:
+        """The missing node classes a model's page names: its own, those of some functions, and KJNodes on every
+        page: PxC asks for it as a whole (user 27.12.), although a model that does not use it runs without it."""
+        key, inv = row["key"], self.inv
+        own = list(row["status"].nodes)
+        for mode in models.BY_KEY[key].modes:
+            own += inv.mode_status(key, mode).nodes if key in manifest.TABS else ()
+        if inv.nodes is not None and manifest.KJ_NODE not in inv.nodes:
+            pack = manifest.node_pack(manifest.KJ_NODE)[0]  # one box for it, not another for "a newer version"
+            own = [c for c in own if not (manifest.node_pack(c) or ("",))[0].startswith(pack)] + [manifest.KJ_NODE]
+        return list(dict.fromkeys(own))
+
+    def _node_lost(self, row: dict, pack, cover: list) -> str:
+        """What the model of this page cannot do without the node pack `pack` (name, link); "" for ComfyUI itself, whose
+        box says it."""
+        if not pack or pack[0].startswith(manifest.CORE):
+            return ""
+
+        def of_pack(nodes) -> bool:
+            return any((manifest.node_pack(c) or ("", ""))[1] == pack[1] for c in nodes)
+
+        if row["status"].state == "missing" and of_pack(row["status"].nodes):
+            return NODE_LOST_MODEL
+        lost = [
+            label
+            for mode, label, state, _tip in cover
+            if state == "missing" and of_pack(self.inv.mode_status(row["key"], RUN_AS.get(mode, mode)).nodes)
+        ]
+        return NODE_LOST_FUNCTIONS.format(functions=", ".join(lost)) if lost else NODE_LOST_NOTHING
 
     def _sdxl_rows(self) -> dict:
         """The Custom model entry (CM4, user 4.12.; SX4): {"rows": ((index, name, found, hidden), ...), "choices": every model
@@ -236,7 +301,7 @@ class SettingsDataMixin:
                     (mode, label, "missing", "Missing: " + ", ".join(need[:3]) + (" ..." if len(need) > 3 else ""))
                 )
 
-        for mode, label in MODE_LABELS:  # noqa: F405
+        for mode, label in MODE_LABELS:
             if mode == "img2img":
                 continue
             add(mode, names.get(mode, label), mode, mode in m.modes)
@@ -270,24 +335,9 @@ class SettingsDataMixin:
             "similar": self._similar_file(f) if (found is None and not probable) else "",
         }
 
-    def _group_data(self, files) -> dict:
-        """Several small files as one row: their names and paths, what is missing, the size, loading / loaded but not seen yet."""
-        fs = [f for f, _found, _lv in files]
-        missing = [f for f, found, _lv in files if found is None]
-        return {
-            "names": [f.name for f in fs],
-            "paths": [file_path(f) for f in fs],
-            "missing": [f.name for f in missing],
-            "size": size_text(sum(f.size for f in missing)),
-            "loading": any(self._dl_info(f.name) for f in fs),
-            "restart": any(f.name in self._dl_restart for f in missing),
-        }
-
     def _probable_file(self, f) -> str:
         """A file ComfyUI lists under another name that is the missing ``f`` (same size, complete safetensors header), or "".
         Needs the models folder (not asked for here) and, for a file that was just renamed, a ComfyUI restart."""
-        if f.name == kandinsky.VAE:
-            return next(iter(self._flux_vaes()), "")
         base = self.models_dir(ask=False) if f.size else None
         if base is None:
             return ""
@@ -317,9 +367,7 @@ class SettingsDataMixin:
         """The files ComfyUI lists for the kind of ``expected`` that can stand in for it (itself left out), the ones with a
         name most like it first. ComfyUI's own list: it knows its folders, the default one, the extra ones and links."""
         f = manifest.FILES.get(expected)
-        if expected == kandinsky.VAE:
-            return self._flux_vaes()
-        if f is None or self.inv is None or f.kind == "bundle":  # fixed names in a folder of its own: nothing to link
+        if f is None or self.inv is None:
             return []
         ctx = getattr(self, "_fill_ctx", None)
         if ctx is not None and expected in ctx["cands"]:
@@ -399,7 +447,14 @@ from .ui_settings import (
     PREVIEW_HEAD,
     HINT_INCOMPLETE,
     HINT_SAME,
+    FUNCTIONS_HEAD,
+    LOST_FUNCTIONS,
+    LOST_MODEL,
+    NODE_LOST_FUNCTIONS,
+    NODE_LOST_MODEL,
+    NODE_LOST_NOTHING,
     OPTIONAL_HEAD,
+    OPTIONAL_NOTE,
     REQUIRED_HEAD,  # noqa: E402
     file_path,
 )

@@ -5,11 +5,29 @@ between them, and "At ComfyUI" read again while the window is open. The runner a
 
 from __future__ import annotations
 
-import tkinter.font as tkfont
 
-from .gui_common import *  # noqa: F401,F403
+from .gui_common import (
+    ACCENT,
+    BG,
+    DISABLED,
+    DONE_GREEN,
+    ERROR,
+    FG,
+    ON_ACCENT,
+    PANEL,
+    Path,
+    ThinScrollbar,
+    Tooltip,
+    corner_grip,
+    duration_text,
+    font,
+    threading,
+    time,
+    tk,
+    ttk,
+)
 from .gui_common import __all__ as _ALL  # noqa: F401
-from . import comfyaddr, hostos, jobqueue
+from . import comfyaddr, exactfont, hostos, jobqueue, x11link
 from .gui_batch import BATCH_WINDOW_MODES, PLACED_TEXT
 from .popmenu import PopMenu
 from .ui_settings import SET_STYLES
@@ -298,7 +316,7 @@ class QueueWinMixin:
         ):  # unlocked: it stays (user 9.12.); macOS moves it (G53)
             return
         try:
-            win.geometry(f"+{win.winfo_x() + now[0] - was[0]}+{win.winfo_y() + now[1] - was[1]}")
+            x11link.move_by(win, now[0] - was[0], now[1] - was[1])
         except tk.TclError:
             pass
 
@@ -1250,8 +1268,8 @@ class QueueWinMixin:
         """The fixed width of Status (user 24.11. evening): its longest text (the bar at 100 %, "Cancelled", the heading in
         bold) and the cell's padding; the symbols keep their own 24 px each right of it, with no line in between."""
         try:
-            body = tkfont.Font(root=self.root, font=font(9))
-            head = tkfont.Font(root=self.root, font=font(9, bold=True))
+            body = exactfont.make(font(9), self.root)
+            head = exactfont.make(font(9, bold=True), self.root)
             need = max(max(body.measure(t) for t in Q_STATUS_TEXTS), head.measure("Status"))
         except tk.TclError:
             return self._px(Q_COL_DEFAULT[Q_FIXED])
@@ -1470,7 +1488,7 @@ class QueueWinMixin:
 
     def _queue_autofit(self, col: str):
         tree = self.tv_queue
-        body, head = tkfont.Font(root=self.root, font=font(9)), tkfont.Font(root=self.root, font=font(9, bold=True))
+        body, head = exactfont.make(font(9), self.root), exactfont.make(font(9, bold=True), self.root)
         texts = [str(tree.set(i, col)) for i in tree.get_children("")]
         want = max([body.measure(t) for t in texts] + [head.measure(str(tree.heading(col, "text")))]) + self._px(14)
         want = max(want, self._q_min(col))

@@ -13,23 +13,57 @@ name" and other settings. All decisions live in ``inventory.py`` and ``manifest.
 
 from __future__ import annotations
 
-import tkinter.font as tkfont
 import webbrowser
 
 from . import (
+    exactfont,
     comfyaddr,
     custom_model,
     hostos,
     icons,
     inventory,
-    kandinsky,
     linkpicker,
     manifest,
     namematch,
     sdxl,
     spacing,
+    x11link,
 )
-from .gui_common import *  # noqa: F401,F403
+from .gui_common import (
+    ACCENT,
+    ACCENT_TEXT,
+    BG,
+    BUILTIN,
+    CHIP_LINE,
+    FG,
+    HINT_TEXT,
+    LIVE_TIP,
+    MIN_W,
+    MUTED,
+    NA_RED,
+    ON_ACCENT,
+    PANEL,
+    PICK_CHOSEN,
+    WINDOW_BORDER,
+    ComfyError,
+    ThinScrollbar,
+    Tooltip,
+    bind_wheel,
+    cfgmod,
+    focus_on_click,
+    font,
+    holds_focus,
+    idle,
+    mark_chosen,
+    models,
+    stay_above,
+    threading,
+    time,
+    tk,
+    ttk,
+    wheel_up,
+    winlink,
+)
 from .gui_common import __all__ as _ALL  # noqa: F401
 from .gui_theme import HEADER_H, ICON_PX
 from .popmenu import PopMenu
@@ -38,7 +72,7 @@ from .ui_update import UpdateMixin
 
 EMPTY_TEXT = {
     "choose": "Choose a model",
-    "none_linked": "Link your models in the settings",
+    "none_linked": "No models yet. Open the settings (gear) to download or link one.",
     "no_comfy": "ComfyUI is not running. Start it, then press Refresh.",
 }  # user 22.11., choice A
 STATE_TEXT = {
@@ -48,8 +82,8 @@ STATE_TEXT = {
 }  # small after the model name (user 19.11.; before "is ready.", 1.11.)
 # the state of a model in Model Links as a coloured chip right of "Show in PxC" (user 20.11.; before a small tick and grey word):
 # white bold text on green or red, as high as the mode tiles
-STATE_CHIP = {True: "✓ Ready", False: "✗ Not ready"}
-STATE_CHIP_BG = {True: "#2f8a4e", False: "#c9393e"}
+STATE_CHIP = {"ready": "✓ Ready", "partial": "✗ Some functions missing", "missing": "✗ Not ready"}
+STATE_CHIP_BG = {"ready": "#2f8a4e", "partial": "#c9393e", "missing": "#c9393e"}
 HINT_SAME = "same size and header as "  # behind a file in the chain list (user 3.11.)
 HINT_INCOMPLETE = "incomplete? shorter than its header says"
 GGUF_ALT = "Alternatively:"
@@ -73,10 +107,17 @@ GRIP_W_CURSOR = "sb_h_double_arrow"  # the grip of the settings window: left-rig
 SET_WIDTH_KEY = "settings_width"  # the width you gave it (3.12.: only the width; "settings_size3" held width and height, its width is read once)
 SET_ICON_PX = 16  # the download symbol next to a file
 NODE_BOX_TITLE = "Install this node pack first"
+NODE_BOX_TITLE_FREE = "PxC needs this node pack"  # on the page of a model that runs without it
 NODE_BOX_TEXT = (
     "{pack}: “Download missing files” does not install it. Get it in the ComfyUI Manager, then restart ComfyUI."
 )
+NODE_LOST_MODEL = "The whole model is not available without it."
+NODE_LOST_FUNCTIONS = "Not available without it: {functions}."
+NODE_LOST_NOTHING = "This model runs without it, but other models need it."
 NODE_BOX_BUTTON = "Open the node pack's page"
+CORE_BOX_TITLE = "Update ComfyUI first"
+CORE_BOX_TEXT = "This model needs a newer ComfyUI {what}. Update ComfyUI, then restart it."
+CORE_BOX_BUTTON = "Open ComfyUI's page"
 SET_STYLES = {
     "head": "SetHead.TLabel",
     "ok": "SetOk.TLabel",
@@ -92,6 +133,8 @@ SET_STYLES = {
 }
 SET_MAX_H = 600  # and at most this high, both tabs (user 12.12.: "beide reiter 600 px, aber kurze seiten haben keinen
 # leerraum"): a longer page scrolls, a shorter one stays as high as its content
+# "⋯" on Model Links, on Other settings
+SET_MORE_TIPS = ("Reset the links, find damaged files", "Reset these settings")
 SET_MIN_W, SET_MIN_H = 440, 300  # the smallest the settings window can be dragged to (480 until 19.11.)
 
 
@@ -236,11 +279,18 @@ MODES_HEAD = "Supported Modes"  # before the mode tiles of a model (user 19.11.;
 ALL_FILES_BUTTON = (
     "Download missing files"  # one model's missing files, the optional ones too (user 3.11.; name 19.11.)
 )
-USE_FILE_BUTTON = "Use {name}"  # only Kandinsky's VAE is missing and a FLUX.1 VAE is there: nothing to download (G123)
+OPTIONAL_TOO_BUTTON = "Download missing files · {size} ({optional} optional)"
+OPTIONAL_ONLY_BUTTON = "Download optional files · {size}"  # the required ones are there or need a login
+SITE_NOT_INCLUDED = " Not included: {size} that you download in your browser (login needed)."
+
 REQUIRED_HEAD = (
     "Required"  # the files of the standard settings (user 19.11.; before "Standard settings need these weights:")
 )
-OPTIONAL_HEAD = "Optional"  # the files of extra features; what for stands small after each file (user 19.11.)
+FUNCTIONS_HEAD = "Needed for some functions"  # without them only these functions are grey (user 27.12.)
+LOST_MODEL = "The whole model is not available without this file."
+LOST_FUNCTIONS = "Not available without this file: {functions}."
+OPTIONAL_HEAD = "Optional extras"  # what for stands small after each file
+OPTIONAL_NOTE = "All functions work without these files."  # under that heading
 CHECKPOINTS_HEAD = "Model files"  # Custom model (CM4, user 4.12.; SX4 "Checkpoints"): one row per file
 SDXL_HIDE = "Hide in PxC"  # the tick of a file's row: not offered in the main window
 SDXL_NONE = (
@@ -263,7 +313,7 @@ SDXL_PRESET_TIP = (
 CUSTOM_EXPERIMENTAL_NOTE = "Experimental: PxC recognises each file and picks its preset by itself, which can be wrong."
 CUSTOM_FIND = "Find models"
 CUSTOM_FIND_TIP = (
-    "Reads ComfyUI's model lists again and adds a row for every model file found, also for rows you removed. "
+    "Reads ComfyUI's model lists again and adds a row for every model file found, including rows you removed. "
     "The presets you picked stay."
 )
 CUSTOM_FIND_PRESET = "Find preset"
@@ -273,9 +323,9 @@ SDXL_SUGGESTED_TIP = (
     "(suggested): from the file name. It may not be the right setting: check the model's page, then pick a preset."
 )
 ADDITIONAL_HEAD = (
-    "Cut out"  # the first heading of the page ADDITIONAL_PAGE (it starts the page; "Used by several models" before)
+    "Cut out: "  # a heading of the page ADDITIONAL_PAGE, the cut-out model after it; the first one starts the page
 )
-PREVIEW_HEAD = "Live preview"  # its second heading (user 30.11.: Cut out and preview files apart)
+PREVIEW_HEAD = "Live preview"  # the last heading of that page
 # the page of the shared helpers: only Cut out (BiRefNet, RMBG-2.0, SAM 3, RMBG-3.0) and the live preview decoders, so it is named
 # after them (user 30.11.: "Eigenen Reiter für Cut out und Preview models"; "Additional" before); the key stays "additional"
 ADDITIONAL_PAGE = "Cut out & Preview"
@@ -331,6 +381,7 @@ class SettingsMixin(DownloadMixin, UpdateMixin, SettingsDataMixin, OtherSettings
         self._dl_init()
         self._page_w = {}
         self._map_start = cfgmod.model_map()  # the links at startup ("Reset to startup")
+        self._other_remember()
         self._map_undo: list[dict] = []  # the links before each change ("Undo")
         style = ttk.Style()
         style.configure(
@@ -357,14 +408,13 @@ class SettingsMixin(DownloadMixin, UpdateMixin, SettingsDataMixin, OtherSettings
             justify="center",
             wraplength=self._px(MIN_W - 40),
         )
-        self._foot_hidden = False
         self._apply_start_state(fit=False)
         self._update_init()  # the blue dot of a newer release and the daily check (ui_update.py)
 
     # ---------- reading ComfyUI ----------
 
-    def refresh(self):
-        super().refresh()
+    def refresh(self, clicked=False):
+        super().refresh(clicked)
         self._detect_async()
 
     def _detect_async(self):
@@ -446,11 +496,18 @@ class SettingsMixin(DownloadMixin, UpdateMixin, SettingsDataMixin, OtherSettings
             )  # red in the model list (gui_modes._model_menu)
 
     def _model_usable(self, key: str, mode: str) -> bool:
-        """Has ComfyUI the files this model needs? The whole model counts, not only the chosen function: a model with one
-        function lacking its files is locked (user 30.10.), so nothing is offered that was not tested with its standard settings."""
+        """Has ComfyUI the files this model needs, for itself and for this function? (False: red in the model list for this
+        function, and no function opens with it by itself.)"""
         if self.inv is None:
             return True
-        return self.inv.tab_status(key).state != "missing"
+        return self.inv.tab_status(key).state != "missing" and self._function_ready(key, mode)
+
+    def _function_ready(self, key: str, mode: str) -> bool:
+        """False only when the model has this function and a file or node of it is missing."""
+        m = models.BY_KEY.get(key)
+        if self.inv is None or m is None or mode not in m.modes or key not in manifest.TABS:
+            return True
+        return key in manifest.ANY_CHECKPOINT or self.inv.mode_status(key, mode).state == "ready"
 
     def _update_mode_radios(self):
         super()._update_mode_radios()
@@ -505,7 +562,7 @@ class SettingsMixin(DownloadMixin, UpdateMixin, SettingsDataMixin, OtherSettings
 
     def _apply_start_state(self, fit: bool = True):
         """Show what belongs to the state: a model is chosen = everything; none chosen = the tabs, one sentence, the footer; no model
-        linked = only the sentence and the gear (the footer's connection dots, Refresh and Reset go too). Stacking order stays
+        linked = only the sentence and the footer (the note after a download says to click Refresh there). Stacking order stays
         tabs, sentence, body, status line (the footer is packed at the bottom)."""
         state = self.start_state()
         self.v_empty.set(EMPTY_TEXT.get(state, ""))
@@ -524,18 +581,9 @@ class SettingsMixin(DownloadMixin, UpdateMixin, SettingsDataMixin, OtherSettings
             self.lbl_empty.pack(fill="x", padx=10, pady=(26, 22), before=below)
         else:
             self.f_scrollbox.pack(fill="x", before=below)  # the body sits in its scroll box (gui.py)
-        hide_foot = state == "none_linked"
-        foot_changed = hide_foot != self._foot_hidden
-        if foot_changed:
-            self._foot_hidden = hide_foot
-            for w in (self.lbl_conn, self.b_refresh):
-                w.pack_forget()
-            if not hide_foot:
-                self.lbl_conn.pack(side="left")
-                self.b_refresh.pack(side="left", padx=FOOT_REFRESH_PADX)
         # no model chosen or linked: no "Live preview" tick (user 2.11.)
         show_live = not state
-        if foot_changed or show_live != getattr(self, "_live_shown", True):
+        if show_live != getattr(self, "_live_shown", True):
             self._live_shown = show_live
             self.cb_live.pack_forget()
             if show_live:
@@ -616,14 +664,20 @@ class SettingsMixin(DownloadMixin, UpdateMixin, SettingsDataMixin, OtherSettings
             for node in t.values():
                 cls = node.get("class_type", "") if isinstance(node, dict) else ""
                 pack = manifest.node_pack(cls) if cls and cls not in inv.nodes else None
-                if pack and pack[0].startswith("ComfyUI itself"):
+                if pack and pack[0].startswith(manifest.CORE):
                     pack = None  # a core node of a newer ComfyUI (SeedVR2): its switch greys itself out (_enforce_switch_files)
                 if pack and cls not in {c for c, _p, _u in out}:
                     out.append((cls, pack[0], pack[1]))
         return out
 
-    def _node_box(self, parent, pack: str, url: str, label, page, margin: int):
-        """ "Install this node pack first" with the pack's name and a button to its page, framed in blue."""
+    def _node_box(self, parent, pack: str, url: str, lost: str, label, margin: int):
+        """ "Install this node pack first" with the pack's name and a button to its page, framed in blue;
+        "Update ComfyUI first" when the nodes come with a newer ComfyUI. `lost`: what this model cannot do without it."""
+        title = NODE_BOX_TITLE_FREE if lost == NODE_LOST_NOTHING else NODE_BOX_TITLE
+        body, button = NODE_BOX_TEXT.format(pack=pack), NODE_BOX_BUTTON
+        if pack.startswith(manifest.CORE):
+            what = pack.removeprefix(manifest.CORE).partition(":")[0].strip()
+            title, body, button = CORE_BOX_TITLE, CORE_BOX_TEXT.format(what=what), CORE_BOX_BUTTON
         f = tk.Frame(
             parent,
             bg=BG,
@@ -635,11 +689,14 @@ class SettingsMixin(DownloadMixin, UpdateMixin, SettingsDataMixin, OtherSettings
         )
         f.pack(fill="x")
         parent.node_box = f  # for the tests
-        label(f, NODE_BOX_TITLE, "head", side="top", anchor="w")
-        text = label(f, NODE_BOX_TEXT.format(pack=pack), "", side="top", anchor="w", wrap=margin)
+        label(f, title, "head", side="top", anchor="w")
+        text = label(f, body, "", side="top", anchor="w", wrap=margin)
         text.pack_configure(pady=(self._px(2), 0))
+        if lost:
+            style = "" if lost == NODE_LOST_NOTHING else "red"
+            label(f, lost, style, side="top", anchor="w", wrap=margin)
         if url:
-            b = ttk.Button(f, text=NODE_BOX_BUTTON, style="SetSmall.TButton", command=lambda u=url: webbrowser.open(u))
+            b = ttk.Button(f, text=button, style="SetSmall.TButton", command=lambda u=url: webbrowser.open(u))
             b.pack(side="top", anchor="w", pady=(self._px(6), 0))
             b.copy_text = url  # right-click: Copy link
 
@@ -705,7 +762,7 @@ class SettingsMixin(DownloadMixin, UpdateMixin, SettingsDataMixin, OtherSettings
         if self.v_model.get() and self.v_workflow.get() == BUILTIN:
             # a model is chosen but the workflow fell back to the built-in SD1.5/SDXL graph: that would run the first
             # checkpoint of ComfyUI (a Realistic Vision picture under the name of MOSS; tester 7.11.). Put the model's own back.
-            self._apply_model_mode(force=True)
+            self._apply_model_mode()
             if self.v_workflow.get() == BUILTIN:
                 m = self._model()
                 self._status(
@@ -834,7 +891,7 @@ class SettingsMixin(DownloadMixin, UpdateMixin, SettingsDataMixin, OtherSettings
             c.grid(row=0, column=i, sticky="nsew", padx=(1, 1 if i == 1 else 0), pady=1)
             # room for its text in bold inside the raised border of a chosen chip (border and ring, 3 px a side), else it is cut off
             try:
-                bold = tkfont.Font(root=win, font=font(10, bold=True)).measure(text)
+                bold = exactfont.make(font(10, bold=True), win).measure(text)
                 chips.columnconfigure(i, minsize=bold + 2 * spacing.scale(14) + 2 * self._px(4))
             except (tk.TclError, AttributeError, TypeError):
                 pass
@@ -846,11 +903,12 @@ class SettingsMixin(DownloadMixin, UpdateMixin, SettingsDataMixin, OtherSettings
         )  # scrolls only if it is ever higher than the cap
         self._other_settings(self._other_page["rows"])
         self.nb_settings = nb
-        # "⋯" at the right end of the chip row, only on Model Links (user 19.11., choice K2): Undo, Reset, Check files
+        # "⋯" at the right end of the chip row; its entries follow the page (_links_menu)
         self.b_set_more = tk.Label(
             row, text="⋯", bg=BG, fg=FG, font=font(14), padx=self._px(4), pady=0, cursor="hand2", takefocus=1
         )
-        Tooltip(self.b_set_more, "Reset the links, check the files")
+        self.b_set_more.pack(side="right")
+        tip_more = Tooltip(self.b_set_more, SET_MORE_TIPS[0])
         for seq in ("<Button-1>", "<Return>", "<space>"):
             self.b_set_more.bind(seq, lambda e: (self._links_menu(), "break")[1], add="+")
         self.b_set_more.bind("<Enter>", lambda e: self.b_set_more.configure(fg=ACCENT), add="+")
@@ -860,10 +918,7 @@ class SettingsMixin(DownloadMixin, UpdateMixin, SettingsDataMixin, OtherSettings
             try:
                 i = nb.index(nb.select())
                 self._set_tab.set(i)  # also when a page is chosen in code (the ComfyUI address opens Other settings)
-                if i == 0:
-                    self.b_set_more.pack(side="right")
-                else:  # Check for updates and Check now sit in the section PxC version since 29.11. (user)
-                    self.b_set_more.pack_forget()
+                tip_more.text = SET_MORE_TIPS[1 if i else 0]
                 self._settings_grip(i == 0)  # Other settings cannot be resized at all (user 3.12.)
             except tk.TclError:
                 pass
@@ -879,14 +934,14 @@ class SettingsMixin(DownloadMixin, UpdateMixin, SettingsDataMixin, OtherSettings
         hidden = cfgmod.hidden_tabs()
         self._shown_vars = {m.key: tk.BooleanVar(value=m.key not in hidden) for m in models.MODELS}
 
-        # on top of "Models": the message after a change of the links with its Undo (only then), the line of Check files while
+        # on top of "Models": the message after a change of the links with its Undo (only then), the line of Find damaged files while
         # it runs or has something to say, then the field with the model and the page of the model
         self.f_set_top = ttk.Frame(tab_models)
         self.f_set_top.pack(fill="x", side="top", padx=12)
         self.f_set_top.bind(
             "<Configure>", lambda e: (self._settings_wrap("top", e.width), self._settings_fit_soon()), add="+"
         )
-        self._check_row(tab_models)  # "Check files" (user 17.11.): the checksums of the files on the disk
+        self._check_row(tab_models)  # "Find damaged files" (user 17.11.): the checksums of the files on the disk
         for w in tab_models.pack_slaves() or ():  # the check's lines change the height too
             if w is not self.f_set_top:
                 w.bind("<Configure>", self._settings_fit_soon, add="+")
@@ -946,6 +1001,7 @@ class SettingsMixin(DownloadMixin, UpdateMixin, SettingsDataMixin, OtherSettings
 
         def move(e):
             if "pos" in drag:
+                x11link.moved_by_hand(win)
                 x, y = e.x_root - drag["pos"][0], e.y_root - drag["pos"][1]
                 win.geometry(f"+{x}+{y}")
                 place = getattr(self, "_set_place", None)
@@ -997,16 +1053,19 @@ class SettingsMixin(DownloadMixin, UpdateMixin, SettingsDataMixin, OtherSettings
             self._status("No page has saved settings, all modes already use the standard ones.")
             return
         n = len(saved)
-        if not messagebox.askyesno(
+
+        def go():
+            cfgmod.set_setting("saved_pages", None)
+            self._apply_model_mode()  # the page on screen follows at once (prompt and negative prompt stay)
+            self._status("All saved page settings are gone: every mode starts with its standard settings.")
+
+        self.ask_first(
             "Reset all modes",
-            f"Forget the saved settings of {n} page{'s' if n != 1 else ''}?\n\n"  # noqa: F405
+            f"Forget the saved settings of {n} page{'s' if n != 1 else ''}?\n\n"
             "Every model and function will start with its standard settings again.",
-            parent=self._settings_win or self.root,
-        ):
-            return
-        cfgmod.set_setting("saved_pages", None)
-        self._apply_model_mode()  # the page on screen follows at once (prompt and negative prompt stay)
-        self._status("All saved page settings are gone: every mode starts with its standard settings.")
+            "Reset",
+            go,
+        )
 
     def _scroll_page(self, key: str, title: str) -> dict:
         """One tab of the model notebook: a canvas that scrolls, its rows in a frame (the rows: one per file, in a frame each)."""
@@ -1189,12 +1248,15 @@ class SettingsMixin(DownloadMixin, UpdateMixin, SettingsDataMixin, OtherSettings
         if hostos.IS_MAC:  # a child window of PxC there: macOS has moved it already (G53)
             return
         try:
-            win.geometry(f"+{win.winfo_x() + now[0] - was[0]}+{win.winfo_y() + now[1] - was[1]}")
+            x11link.move_by(win, now[0] - was[0], now[1] - was[1])
         except tk.TclError:
             pass
 
     def _settings_close(self):
         win, self._settings_win = self._settings_win, None
+        ask, self._ask_win = getattr(self, "_ask_win", None), None
+        if ask is not None:  # its question goes with it, unanswered
+            ask.destroy()
         self._set_fit_job = None
         try:
             w = win.winfo_width()
@@ -1242,7 +1304,7 @@ class SettingsMixin(DownloadMixin, UpdateMixin, SettingsDataMixin, OtherSettings
             if row[0] == "model" and row[1] != cur:
                 cur = row[1]
                 per[cur] = []
-            elif row[0] == "head" and row[1] == ADDITIONAL_HEAD:
+            elif row[0] == "head" and row[1].startswith(ADDITIONAL_HEAD):
                 cur = "additional"
             if cur is None:
                 top.append(row)
@@ -1409,11 +1471,10 @@ class SettingsMixin(DownloadMixin, UpdateMixin, SettingsDataMixin, OtherSettings
                     Tooltip(cb, NOT_ALL_WEIGHTS.format(name=name))
                 # the name stands in the field above (user 19.11.): here only the tick or X and the state (user 3.11.)
                 if state:
-                    ok = state == "ready"
                     chip = tk.Label(
                         box,
-                        text=STATE_CHIP[ok],
-                        bg=STATE_CHIP_BG[ok],
+                        text=STATE_CHIP[state],
+                        bg=STATE_CHIP_BG[state],
                         fg=ON_ACCENT,
                         font=font(9, bold=True),
                         padx=self._px(8),
@@ -1427,21 +1488,25 @@ class SettingsMixin(DownloadMixin, UpdateMixin, SettingsDataMixin, OtherSettings
             elif kind == "download":
                 allm = row[2]
                 box = line(SET_ITEM)
+                if not allm["count"]:  # only files that open in the browser: no "0 MB"
+                    text = ALL_FILES_BUTTON
+                elif allm["optional"] == allm["size"]:
+                    text = OPTIONAL_ONLY_BUTTON.format(size=allm["size"])
+                elif allm["optional"]:
+                    text = OPTIONAL_TOO_BUTTON.format(size=allm["size"], optional=allm["optional"])
+                else:
+                    text = f"{ALL_FILES_BUTTON} · {allm['size']}"
                 b = ttk.Button(
                     box,
-                    text=USE_FILE_BUTTON.format(name=allm["use"])
-                    if allm.get("use")
-                    else f"{ALL_FILES_BUTTON} · {allm['size']}",
+                    text=text,
                     style="SetAccent.TButton",
                     command=lambda k=row[1]: self.download_missing(k),
                 )
                 b.pack(side="left")
                 Tooltip(
                     b,
-                    f"Makes Kandinsky's VAE from your {allm['use']}, no download."
-                    if allm.get("use")
-                    else f"Download the missing files of this model ({allm['count']}, {allm['size']})"
-                    + (f"; {allm['site']} open their page in the browser." if allm["site"] else "."),
+                    f"Download the missing files of this model ({allm['count']}, {allm['size']})."
+                    + (SITE_NOT_INCLUDED.format(size=allm["site_size"]) if allm["site"] else ""),
                 )
             elif kind == "file":
                 f = row[1]
@@ -1459,13 +1524,14 @@ class SettingsMixin(DownloadMixin, UpdateMixin, SettingsDataMixin, OtherSettings
                     )
                     cancel.pack(side="right", padx=(4, 0))
                     Tooltip(
-                        cancel, "Stop this download. What is loaded stays, loading it again goes on where it stopped."
+                        cancel,
+                        "Stop this download. What was downloaded stays; starting again resumes where it stopped.",
                     )
                     lb = ttk.Label(box, text="", style=SET_STYLES["muted"], width=8, anchor="e")
                     lb.pack(side="right")
                     bar = ttk.Progressbar(box, length=px(90), maximum=max(dl["total"], 1), value=dl["done"])
                     bar.pack(side="right", padx=(8, 4))
-                    self._dl_widgets[f["name"]] = {"bar": bar, "label": lb}
+                    self._dl_widgets.setdefault(f["name"], []).append({"bar": bar, "label": lb})
                     self._dl_paint(f["name"])
                 else:
                     if f["url"] and not ok:
@@ -1491,7 +1557,7 @@ class SettingsMixin(DownloadMixin, UpdateMixin, SettingsDataMixin, OtherSettings
                 label(
                     box,
                     "✓" if ok else "✗",
-                    "ok" if ok else ("bad" if f["level"] == "required" else "note"),
+                    "ok" if ok else ("note" if f["level"] == "optional" else "bad"),
                     padx=(0, 6),
                     anchor="n",
                     width=2,
@@ -1500,6 +1566,8 @@ class SettingsMixin(DownloadMixin, UpdateMixin, SettingsDataMixin, OtherSettings
                 fit_to_row(box, lb_kind)
                 fbox = line(SET_IN)
                 self._link_field(fbox, f, page, spacing.scale(indent)).pack(fill="x", padx=(indent, 0))
+                if f.get("lost"):
+                    note(f["lost"], "red")
                 if f["probable"]:  # a renamed copy of it: one click links it (user 19.11.: a Use button)
                     note(
                         PROBABLE_FILE + f["probable"],
@@ -1518,34 +1586,6 @@ class SettingsMixin(DownloadMixin, UpdateMixin, SettingsDataMixin, OtherSettings
                     note(f["hint"], "note")  # a website is needed
                 if f["restart"]:
                     note(RESTART_NOTE, "note")
-            elif kind == "group":  # a few small files with one button (Kandinsky's settings files, user 15.12.)
-                g = row[2]
-                box = line(SET_ITEM)
-                if g["missing"] and not g["loading"]:
-                    icon(
-                        box,
-                        "save",
-                        f"Download the {len(g['missing'])} missing settings files ({g['size']}), each into its folder.",
-                        lambda k=row[1], n=tuple(g["missing"]): self.download_missing(k, only=n),
-                    )
-                else:
-                    ttk.Frame(box, width=slot, height=1).pack(side="right", padx=(4, 0))
-                lb = ttk.Label(
-                    box,
-                    text="loading" if g["loading"] else (g["size"] if g["missing"] else ""),
-                    style=SET_STYLES["muted"],
-                    width=8,
-                    anchor="e",
-                )
-                lb.pack(side="right")
-                label(
-                    box, "✗" if g["missing"] else "✓", "bad" if g["missing"] else "ok", padx=(0, 6), anchor="n", width=2
-                )
-                fit_to_row(box, label(box, f"Settings files ({len(g['names'])})", "", anchor="w"))
-                Tooltip(lb, "\n".join(g["paths"]))
-                note("\n".join(g["paths"]), "muted")
-                if g["restart"]:
-                    note(RESTART_NOTE, "note")
             elif kind == "gguf":
                 box = line(SET_IN)
                 label(box, GGUF_ALT, "muted", padx=(indent, 4), anchor="n")
@@ -1561,11 +1601,11 @@ class SettingsMixin(DownloadMixin, UpdateMixin, SettingsDataMixin, OtherSettings
                     "needs the ComfyUI-GGUF node pack.",
                 )
             elif kind == "node":
-                _k, cls, pack, url = row
+                _k, cls, pack, url, lost = row
                 if cls and pack:  # a missing node pack: a box nobody overlooks, once per pack (user 16.12.)
                     if pack not in boxed:
                         boxed.add(pack)
-                        self._node_box(line(SET_ITEM), pack, url, label, page, px(40))
+                        self._node_box(line(SET_ITEM), pack, url, lost, label, px(40))
                     continue
                 box = line(SET_ITEM)
                 if url:
@@ -1586,6 +1626,8 @@ class SettingsMixin(DownloadMixin, UpdateMixin, SettingsDataMixin, OtherSettings
                 self._draw_sdxl_rows(row[1], line, label, fit_to_row)
             elif kind == "head":
                 label(line(SET_SECTION), row[1], "section")
+            elif kind == "about":  # one small line under a heading
+                label(line(SET_IN), row[1], "muted", wrap=px(20))
             elif (
                 kind == "stop"
             ):  # bottom right of every page: stops every running download of this page's files (user 2.11.)
@@ -1601,7 +1643,7 @@ class SettingsMixin(DownloadMixin, UpdateMixin, SettingsDataMixin, OtherSettings
                 b.pack(side="right", padx=(4, 0))
                 Tooltip(
                     b,
-                    "Stops every download that is running for the files on this page. What is loaded stays, loading it again goes on where it stopped.",
+                    "Stops every download that is running for the files on this page. What was downloaded stays; starting again resumes where it stopped.",
                 )
             elif kind == "links":  # after a change of the links: its message and Undo (user 19.11., K2); else nothing
                 msg = getattr(self, "_link_msg", "")
@@ -2063,9 +2105,10 @@ class SettingsMixin(DownloadMixin, UpdateMixin, SettingsDataMixin, OtherSettings
         ]
 
     def _links_menu(self):
-        """The button "⋯" at the right end of the tab row: the menu under it, its right edge at the button's."""
+        """ "⋯" at the right end of the tab row: the menu of the page shown, right-aligned with it."""
+        entries = self._other_menu_entries() if self._set_tab.get() else self._links_menu_entries()
         menu = PopMenu(self._settings_win or self.root, scale=getattr(self, "ui", 1.0))
-        for e in self._links_menu_entries():
+        for e in entries:
             if e is None:
                 menu.add_separator()
             else:
@@ -2121,8 +2164,6 @@ class SettingsMixin(DownloadMixin, UpdateMixin, SettingsDataMixin, OtherSettings
         f = manifest.FILES.get(expected)
         if f is None:
             return "ComfyUI lists no other file of this kind. Put yours into its models folder, restart ComfyUI, then click Refresh."
-        if expected == kandinsky.VAE:
-            return "PxC found no FLUX.1 VAE (ae.safetensors) in ComfyUI. Load this one with its disk symbol."
         what = manifest.KIND_LABEL.get(f.kind, f.kind).lower()
         return (
             f"ComfyUI lists no {what} file yet. Put your file into ComfyUI's models/{f.folder} folder, restart ComfyUI, then click Refresh."
@@ -2174,10 +2215,6 @@ class SettingsMixin(DownloadMixin, UpdateMixin, SettingsDataMixin, OtherSettings
 
     def _link_models(self, expected: str, actual: str):
         """The plugin uses ``actual`` from now on for ``expected`` ("" removes the link)."""
-        if expected == kandinsky.VAE:  # its loader takes no other file: PxC makes the right one from it
-            if actual:
-                self._take_flux_vae(actual)
-            return
         before = cfgmod.model_map()
         cfgmod.set_model_link(expected, actual)
         if cfgmod.model_map() != before:

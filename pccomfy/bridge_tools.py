@@ -14,7 +14,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import imaging, models, refslots, sampick, workflows
+from . import colorprofile, imaging, models, refslots, sampick, workflows
 from .comfy import ComfyUI
 from .photocraft import PhotoCraft, PhotoCraftError
 
@@ -176,21 +176,26 @@ class BridgeToolsMixin:
         progress = progress or (lambda f, m, **kw: None)
         self._cancel.clear()
         wf = Path(workflow) if workflow else workflows.cutout_model(model)[3]
+        out = self._cut_out(im, progress, wf, (note, hard) if model == "rmbg3" and not workflow else None)
+        progress(1.0, "Background removed")
+        out = imaging.defringe(out)
+        return (
+            imaging.crop_to_alpha(out) if crop else out
+        )  # the picture ends at the subject's outermost pixels (user 1.11.)
+
+    def _cut_out(self, im: Image.Image, progress, wf, rmbg3: "tuple[str, bool] | None" = None) -> Image.Image:
+        """remove_background's job at ComfyUI, its colours as they come and Cancel not reset (also used inside a run:
+        Replace Background). `rmbg3`: RMBG-3.0's (note, hard)."""
         tpl = workflows.load_template(wf)
         name = self.comfy.upload_image(
             im.convert("RGB") if im.mode not in ("RGB", "RGBA") else im, f"pcc-{uuid.uuid4().hex[:8]}-cut.png"
         )
         graph, out_node = workflows.apply_template(tpl, workflows.GenParams(), name, None)
-        if not workflow and model == "rmbg3":
-            workflows.rmbg3_options(graph, note, hard)
+        if rmbg3 is not None:
+            workflows.rmbg3_options(graph, *rmbg3)
         progress(0.1, "Cutting out the background")
         hist = self._queue_wait(graph, wf, progress)
-        out = self.comfy.output_images(hist, out_node)[0]
-        progress(1.0, "Background removed")
-        out = imaging.defringe(out.convert("RGBA"))
-        return (
-            imaging.crop_to_alpha(out) if crop else out
-        )  # the picture ends at the subject's outermost pixels (user 1.11.)
+        return self.comfy.output_images(hist, out_node)[0].convert("RGBA")
 
     # ---------- the Cut out window (SAM 3 clicks 25.11., one window with the background removers 30.11.) ----------
 
@@ -207,7 +212,10 @@ class BridgeToolsMixin:
         tag = uuid.uuid4().hex[:8]
         try:
             self._quick_mask_off()
-            has_sel = bool(pc.document().get("hasSelection"))
+            doc = pc.document()
+            if indexed_refusal(doc):
+                raise BridgeError(indexed_refusal(doc))
+            has_sel = bool(doc.get("hasSelection"))
             src, mask = self._export(orig, f"{tag}-pick", need_mask=has_sel)
         except PhotoCraftError as e:
             raise BridgeError(str(e)) from None
@@ -219,7 +227,7 @@ class BridgeToolsMixin:
             region = imaging.Box(0, 0, W, H)
         else:
             region = imaging.grow_box(bbox, (W, H), sampick.CONTEXT) if sampick.CONTEXT > 0 else bbox
-        full = crop = src.convert("RGB").crop(region.pil())
+        full = crop = colorprofile.for_model(src).convert("RGB").crop(region.pil())
         f = sampick.scale_for(crop.size)
         if f < 1.0:
             crop = crop.resize(
@@ -323,7 +331,7 @@ class BridgeToolsMixin:
     def pick_layer(self, mask: Image.Image, soft: bool = False) -> str:
         """ "Create layer with mask" (user 30.11.): like the scissors, a copy of the visible picture as a new layer on top
         whose editable layer mask is the picked mask (hard, at the region's place, nothing outside it). The user's selection
-        stays (_keep_selection); one snapshot makes Undo possible."""
+        stays; one snapshot makes Undo possible."""
         pick = getattr(self, "_pick", None)
         if not pick:
             raise BridgeError(NO_PICK_PICTURE)
@@ -354,19 +362,18 @@ class BridgeToolsMixin:
                 above = top["id"] if top.get("kind") == "Group" else None
             except (KeyError, IndexError, TypeError, PhotoCraftError):
                 pass
-            with self._keep_selection(tag, on=True):
-                self._import(
-                    pick["index"],
-                    img,
-                    imaging.Box(0, 0, img.width, img.height),
-                    "soft",
-                    "Picked object",
-                    tag,
-                    0,
-                    first=True,
-                    layer_mask=full,
-                    above=above,
-                )
+            self._import(
+                pick["index"],
+                img,
+                imaging.Box(0, 0, img.width, img.height),
+                "soft",
+                "Picked object",
+                tag,
+                0,
+                first=True,
+                layer_mask=full,
+                above=above,
+            )
         except PhotoCraftError as e:
             raise BridgeError(str(e)) from None
         finally:
@@ -439,7 +446,7 @@ class BridgeToolsMixin:
         tag = uuid.uuid4().hex[:8]
         try:
             src, _ = self._export(orig, f"{tag}-describe", need_mask=False)
-            return self.describe_image(imaging.to_rgb(src), progress, clip=clip)
+            return self.describe_image(imaging.to_rgb(colorprofile.for_model(src)), progress, clip=clip)
         except PhotoCraftError as e:
             raise BridgeError(str(e)) from None
         finally:
@@ -461,7 +468,7 @@ class BridgeToolsMixin:
             if keep is None and last and tuple(last["size"]) == src.size:
                 keep = last["keep"]
             im = src.crop(keep.pil()) if keep is not None else src
-            return self.describe_image(imaging.to_rgb(im), progress, question=SCENE_QUESTION)
+            return self.describe_image(imaging.to_rgb(colorprofile.for_model(im)), progress, question=SCENE_QUESTION)
         except PhotoCraftError as e:
             raise BridgeError(str(e)) from None
         finally:
@@ -472,6 +479,7 @@ from .bridge import (
     BBOX_MARGIN,
     FEATHER_NO_SELECTION,
     NO_DOCUMENT,
+    indexed_refusal,
     NO_PICK_PICTURE,
     QUICK_MASK_NO_SELECTION,
     SCENE_QUESTION,

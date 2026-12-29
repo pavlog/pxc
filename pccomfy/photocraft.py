@@ -45,11 +45,22 @@ CROP_PENDING = (
     "PhotoCraft is still cropping or extending the canvas: press Enter to apply it (or Esc to cancel), "
     "then press Generate again."
 )
+RESULT_WAITS = "Your result is ready. Close the open dialog in PhotoCraft (or finish Crop) and it is placed."
+RUN_WAITS = "Close the open dialog in PhotoCraft (or finish Crop) and the run goes on."
+WAITS = (RESULT_WAITS, RUN_WAITS)
 MODAL_OPEN = "Close the open dialog in PhotoCraft first, then press Generate again."
 
 
 class PhotoCraftError(RuntimeError):
     pass
+
+
+# what a photographer can do about a missing control channel; the technical detail follows in brackets
+UNREACHABLE = "PxC can't reach PhotoCraft. Close PhotoCraft, then start it with the PxC shortcut."
+
+
+class Unreachable(PhotoCraftError):
+    """No control channel: its text is for the user as it stands, no command name in front."""
 
 
 class _Closed(PhotoCraftError):
@@ -114,16 +125,14 @@ class PhotoCraft:
         try:
             self._sock = socket.create_connection((self.host, self.port), timeout=5)
         except OSError as e:
-            raise PhotoCraftError(
-                f"Can't connect to PhotoCraft at {self.host}:{self.port} ({e}). Is PhotoCraft running with --control?"
-            ) from e
+            raise Unreachable(f"{UNREACHABLE} ({self.host}:{self.port}: {e})") from e
         self._sock.settimeout(self.timeout)
         token = self.token
         if token is None and self.token_file and self.token_file.exists():
             token = self.token_file.read_text().strip()  # read on every connect: PhotoCraft may have renewed it
         if not token:
             self.close()
-            raise PhotoCraftError(f"No control-channel token (file {self.token_file}).")
+            raise Unreachable(f"{UNREACHABLE} (no control-channel token, file {self.token_file})")
         reply = self._roundtrip("auth", {"token": token}, req_id="auth")
         if not reply.get("ok"):
             self.close()
@@ -213,12 +222,23 @@ class PhotoCraft:
         return reply.get("result")
 
     def execute(self, command: str, params: dict | None = None):
-        try:
-            return self.call("engine.execute", {"command": command, "params": params or {}})
-        except PhotoCraftError as e:
-            if MODAL_REFUSAL in str(e):
-                raise PhotoCraftError(self._modal_message()) from None
-            raise PhotoCraftError(f"{command}: {e}") from None
+        return self._patient("engine.execute", {"command": command, "params": params or {}}, f"{command}: ")
+
+    def _patient(self, method: str, params: dict, prefix: str = ""):
+        """A call that PhotoCraft refuses while a dialog or the Crop tool is open. It did nothing then, so it can be
+        sent again: `modal_wait` (set while a result is placed, Bridge.patient_placing) waits and says True to go on."""
+        while True:
+            try:
+                return self.call(method, params)
+            except Unreachable:
+                raise
+            except PhotoCraftError as e:
+                if MODAL_REFUSAL not in str(e):
+                    raise PhotoCraftError(f"{prefix}{e}") from None
+                message = self._modal_message()
+                wait = getattr(self, "modal_wait", None)
+                if wait is None or not wait(message):
+                    raise PhotoCraftError(message) from None
 
     def _modal_message(self) -> str:
         """The clear message for a command PhotoCraft refused because it is in a modal state: CROP_PENDING while the Crop
@@ -248,11 +268,11 @@ class PhotoCraft:
 
     def save(self, path: str) -> dict:
         """Save the active document under the automation write root (format from the extension)."""
-        return self.call("doc.save" if self.headless else "app.save", {"path": path})
+        return self._patient("doc.save" if self.headless else "app.save", {"path": path})
 
     def open(self, path: str) -> dict:
         """Open a file from the automation read root as a new (active) document."""
-        return self.call("doc.open" if self.headless else "app.open", {"path": path})
+        return self._patient("doc.open" if self.headless else "app.open", {"path": path})
 
     def close_active(self) -> None:
         """Close the active document without saving."""
