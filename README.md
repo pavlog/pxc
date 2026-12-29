@@ -50,7 +50,7 @@ Many test rounds went into PxC, written with the help of Claude Code. Coming fro
 - **PhotoCraft 0.25** works on Windows again.
 - **Interface scale on Linux and macOS:** text, icons and spacing now keep their proportions at every size.
 - **Smaller things:** right-click a setting to reset it to its default, save and load a layout as a JSON file (Templates ▾ in the Layout window), **Open save folder** in the ⋯ menu.
-- **Added in 1.3.6:**
+- **Added in 1.3.6 to 1.3.10:**
   - ★ **Fill Selection, rebuilt:** Change only the selected part of the picture. Improved since 1.3.3. Now for Ideogram 4.6, MiniMax H3 Image, Qwen Image 2.1, Flux 2, Flux 3 and Fibo 2.0. A reference image works with all of them except Fibo 2.0. [How it works](docs/usage-tips.md#fill-selection)
     - "Add something new" with an empty prompt is PxC's Generative Fill, as in Photoshop: the selection blends into its surroundings. With a prompt, "Add something new" puts a new object into your selection (optionally with a reference image).
     - "Edit what's there" changes what is already in the picture: change the style or color of an object, or replace clothes with the help of a reference image. Select a jacket, add a reference picture and have it replaced.
@@ -59,7 +59,6 @@ Many test rounds went into PxC, written with the help of Claude Code. Coming fro
   - **Also new:** Save every image automatically now has one tick per function, custom LoRAs have no limit per model and can be switched off.
   - **Prompt Templates in Fill Selection:** ready sentences for typical edits, with and without a reference image.
   - **MiniMax H3 Image:** "Enhance my Prompt with LLM" is back in Text to Image and Edit image.
-- **Added in 1.3.7 to 1.3.9:**
   - **Models in all your ComfyUI folders:** PxC also finds models in the folders of an `extra_model_paths.yaml`, and there is a [list of every model file with its folder](docs/models-map.md).
   - **Choose a variant:** click the shown variant again to see your picture as it was before the run. On macOS the window to choose now opens too.
   - **Draw layout:** drag the corner to make the window any size.
