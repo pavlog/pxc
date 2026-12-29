@@ -42,7 +42,7 @@ Not every model offers every function or mode: Krea, for example, only does Text
 
 - **Download missing files** (gear window ▸ the model) gets each model as one pack, every file in the right ComfyUI folder. A few files of Flux 3, Ideogram 4.6 and Flux 2 need a login: they open in your browser, and you save them in the folder PxC names. The lists for downloading by hand are on [Model downloads](model-downloads.md).
 - Already have a model? Pick your own file in the gear window ▸ Model Links: bf16, fp8, nvfp4, or GGUF with [ComfyUI-GGUF](https://github.com/city96/ComfyUI-GGUF).
-- Keep your models in a shared folder or under other names? **Link** picks the file; for symlinks and the live preview decoders see [Model files and their folders](models-map.md) (every path, size and SHA-256, also as [plain text](models-map.txt)).
+- Keep your models in a shared folder or under other names? **Link** picks the file; for symlinks and the live preview decoders see [Model files and their folders](models-map.md) (path, size and SHA-256 of every standard file, also as [plain text](models-map.txt)).
 - Eight other versions (Qwen Image 2.1 Turbo, MOSS Image Base, Kromoss, Fibo 2.0 Dev, Krea 2 Turbo fp8, MiniMax H3 w4a8, Z-Image Base, Kandinsky ImageSR INT8) are recognised and run with their model-card settings.
 - **Hide this model** is for models you do not use; **Find damaged files** (Model Links ▸ ⋯) checks your model files when a download may be broken.
 
@@ -133,7 +133,7 @@ You can also use your own model files, for **Text to Image** only: SD 1.5, SDXL,
 
 - Describe only the new background ("a snowy winter forest"). PxC cuts your subject out with RMBG-3.0, the model paints the background, and both arrive as two layers in one group: the subject on top with an editable mask, the new background below. Your photo stays untouched. No selection needed.
 - Supported by Ideogram 4.6.
-- With ×2 or ×3 all backgrounds share one group and one subject; the first one is shown, switch the others on with their eye.
+- With ×2 or more all backgrounds share one group and one subject; the first one is shown, switch the others on with their eye.
 - For fur or hair, say in **Made of** what the subject is made of: the edge gets see-through where it should be. For glass and other see-through objects this is still experimental: the old background can show through.
 - It needs the files of RMBG-3.0 (8.4 GB, plus 4.9 GB for its text encoder if you do not have it yet; listed as optional files of the model) and ComfyUI 0.48 or newer. RMBG-3.0 is licensed CC BY-NC 4.0: **non-commercial use only**.
 
@@ -165,7 +165,7 @@ Five modes in a list.
 - Turns a sketch on a white canvas into a picture in the style you choose under **Prompt Templates** (photo, painting, comic ...).
 - Replace `SUBJECT` in the prompt box with the subject, and name the surroundings too ("a dog on the grass"), so the object sits in the scene.
 - Choosing another style in Prompt Templates replaces the whole prompt: type your subject again afterwards.
-- Needs the model's prompt writer file (see [Model downloads](model-downloads.md)). Fibo and MiniMax run it without one; Ideogram 4.6 uses its Magic Prompt as an option.
+- Needs the model's prompt writer file (see [Model downloads](model-downloads.md)). Fibo and MiniMax run it without one; Ideogram 4.6 needs its Magic Prompt file, but running the Magic Prompt is optional.
 
 #### Scribble on photo
 
@@ -183,7 +183,7 @@ Five modes in a list.
 
 - The picture is cleaned up at the same size, as a new layer.
 - Each model has one ready-made prompt for it in the prompt field. With Kandinsky ImageSR there is no prompt: it works at 1x, and the **Creativity** slider sets how much new detail it adds.
-- **Mix Source/New** blends your plainly enlarged picture into the result. Pull it lower when the result looks over-sharp or wrinkles get too deep; higher suits buildings and landscapes. With Kandinsky ImageSR and Flux 3 it sits under Generate, with the other models in the Advanced settings. Only want another mix? Hide the result layer (or click Undo in PxC), change only this slider and press Generate: PxC mixes the last result again at once, without a new run.
+- **Mix Source/New** blends your plainly enlarged picture into the result. Pull it lower when the result looks over-sharp or wrinkles get too deep; higher suits buildings and landscapes. With Kandinsky ImageSR and Flux 3 it sits under Generate, with the other models in the Advanced settings (in Refine Image it has no effect with Fibo and MiniMax and is greyed out). Only want another mix? With Kandinsky ImageSR or a fixed seed (Advanced settings), hide the result layer (or click Undo in PxC), change only this slider and press Generate: PxC mixes the last result again at once, without a new run.
 
 <a id="vary-image"></a>
 
@@ -207,7 +207,7 @@ Five modes in a list.
 - **Mix Source/New:** lower keeps more of your original picture, higher is sharper.
 - **People:** 65 to 70 % keeps skin and wrinkles natural.
 - **Buildings and landscapes:** up to 80 % for more sharpness.
-- **Only want another mix?** Go back to your original picture, move the slider and press Generate: the new mix appears at once.
+- **Only want another mix?** Go back to your original picture, move the slider and press Generate: with Kandinsky ImageSR or a fixed seed the new mix appears at once.
 
 ## Tips per model
 
@@ -217,7 +217,7 @@ What holds for one model only; tips for every model of a function stand under th
 
 - **Scribble on photo:** the text asks for a shadow where the object touches the ground. For something in the air (a plane, a bird), delete that sentence, or it may get a shadow on the ground. It always runs the Magic Prompt.
 - **Sketch to image:** works with and without the Magic Prompt; without it, it is about a third faster.
-- **Resolution** (Fill Selection with a prompt, Remove, Replace Background, Edit): the slider under Generate sets how many pixels the model paints with. Left is quickest, right is sharper on large selections, but slower and it needs more graphics memory. The colored word says how sharp the result will come back; **Auto** sets the slider for you. It replaces "Send selection in original size" for this model.
+- **Resolution** (Fill Selection with a prompt, Remove, Replace Background, Edit): the slider under Generate sets how many pixels the model paints with. Left is quickest, right is sharper on large selections, but slower and it needs more graphics memory. The colored dot and the word beside it say how sharp the result will come back; **Auto** sets the slider for you. It replaces the "original size" setting for this model.
 
 ### MiniMax H3 Image
 
@@ -231,8 +231,8 @@ What holds for one model only; tips for every model of a function stand under th
 
 **Prompts**
 - <img src="../readme-images/icons/palette.png" alt="" width="20" height="20">&nbsp;**Prompt Templates** add a ready-made style ([examples](styles.md)) or one of your own saved prompts.
-- <img src="../readme-images/icons/describe.png" alt="" width="20" height="20">&nbsp;**Describe Canvas** (Text to Image, Refine Image): a text model describes your picture and puts the text in front of your prompt.
-- **Enhance my Prompt with LLM** (Text to Image, Fill Selection, Edit image, Multi image edit; with Ideogram 4.6 it is called **Enable Magic Prompt**): a text model rewrites your prompt in detail; for edits it looks at the canvas and reference images first, and **Reroll prompt** has it write a new one. In Sketch to image, Scribble on photo and Scribble with reference it reads your drawing and writes the full prompt itself. In Remove Selection with Flux 3, Flux 2 and Fibo it names what to remove when you leave the prompt empty. MiniMax H3 Image offers it in Text to Image and Edit image only.
+- <img src="../readme-images/icons/describe.png" alt="" width="20" height="20">&nbsp;**Describe Canvas** (Text to Image, Refine Image): a text model describes your picture and puts the text in front of your prompt. With Ideogram, Z-Image and your own models it needs the file `qwen3.5_9b_int8_convrot.safetensors`, which PxC does not download for them.
+- **Enhance my Prompt with LLM** (Text to Image; also Edit image with Fibo, MiniMax and Ideogram 4.6, Multi image edit with MiniMax and Ideogram 4.6, and Fill Selection with Fibo and, in "Edit what's there", Ideogram 4.6; with Ideogram 4.6 it is called **Enable Magic Prompt**): a text model rewrites your prompt in detail; for edits it looks at the canvas and reference images first, and **Reroll prompt** has it write a new one. In Sketch to image, Scribble on photo and Scribble with reference it reads your drawing and writes the full prompt itself (not with Fibo and MiniMax; with Ideogram 4.6, Sketch to image does it when you tick it). In Remove Selection with Flux 3, Flux 2 and Fibo it names what to remove when you leave the prompt empty.
 
 **Results**
 - **Variants:** several results as layers in one group; Fill and Remove instead show three versions in a small window beside PxC, where you pick one. A **live preview** shows the picture while it is made.
@@ -246,7 +246,7 @@ What holds for one model only; tips for every model of a function stand under th
 - Drop, paste (Ctrl+V) or add pictures to the **reference slots**; name a slot in the prompt with **@** or a click on its tag. The scissors on a slot cut out its background with BiRefNet.
 
 **Queue, batch and team use**
-- While a run is on, Generate becomes **Add to queue** (Text to Image, Layout to Image, Edit image, Replace Background, Refine Image, Vary Image, Upscale).
+- While a run is on, Generate becomes **Add to queue** (Text to Image, Layout to Image, Edit image, Replace Background, Refine Image, Vary Image, Upscale). Only more runs of the same function can wait.
 - <img src="../readme-images/icons/batch.png" alt="" width="20" height="20">&nbsp;**Batch** runs Refine Image, Upscale or Edit image on all open pictures or a whole folder.
 - <img src="../readme-images/icons/queue.png" alt="" width="20" height="20">&nbsp;The **queue** window (Q, or the list symbol at the bottom right) shows every waiting and running job with its progress.
 - **Team use:** run ComfyUI on one strong PC or server and point several PxC installations at it (gear window ▸ Other settings ▸ ComfyUI address). The queue lists your own jobs and, read-only, the jobs of the others, and the progress bar shows how many jobs are ahead of yours.
@@ -270,8 +270,8 @@ The shortcuts work only while the PxC window is active: click into it first.
 | Ctrl+Alt+Enter | Stop the run |
 | Ctrl+Shift+S | Save image |
 | Ctrl+C | Copy canvas (in a text field it copies the text) |
-| Q | Open the queue |
-| L | Open the Layout window (while Layout to Image is the function) |
+| Q | Open or close the queue |
+| L | Open or close the Layout window (while Layout to Image is the function) |
 | A | Open or close the Advanced settings |
-| C | Open the Cut out window |
+| C | Open or close the Cut out window |
 | Esc | Close the queue or the settings |

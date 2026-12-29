@@ -37,20 +37,20 @@ Many test rounds went into PxC, written with the help of Claude Code. Coming fro
 ## New in 1.4.0
 
 - ★ **Replace Background** (Ideogram 4.6): describe the new background; PxC cuts your subject out, paints the background and puts both into PhotoCraft as two layers, with an editable mask on the subject. [How it works](docs/usage-tips.md#replace-background)
-- ★ **Vary Image** (Flux 3, Flux 2, Qwen Image 2.1, Fibo, Krea 2, MiniMax, Z-Image and Ideogram 4.6): one click makes a variation of the open picture, Subtle or Strong, without a prompt if you like. [How it works](docs/usage-tips.md#vary-image)
-- ★ **Kandinsky ImageSR 2.0 is now easy to install:** the model for Upscale and Refine Image needs no prompt, only a Creativity slider, and now runs on ComfyUI's own nodes, without an add-on. It needs ComfyUI 0.50 or newer; PxC downloads its files ([details](docs/model-downloads.md)).
+- ★ **Vary Image** (Flux 3, Flux 2, Qwen Image 2.1, Fibo, Krea 2, MiniMax, Z-Image and Ideogram 4.6): one click makes a variation of the open picture, Subtle or Strong, without a prompt if you like (Z-Image and MiniMax need one more file for it, 7.3 GB, and Flux 2 another one, 4.9 GB). [How it works](docs/usage-tips.md#vary-image)
+- ★ **Kandinsky ImageSR 2.0 is now easy to install:** the model for Upscale and Refine Image needs no prompt (the Creativity slider sets how much new detail it adds) and now runs on ComfyUI's own nodes, without an add-on. It needs ComfyUI 0.50 or newer; PxC downloads its files ([details](docs/model-downloads.md)).
 - **Ideogram 4.6 does more:**
   - **Upscale** makes small, blurry or compressed pictures sharp again and stays close to the original (one extra download, 100 MB).
   - **Sketch to image** and **Scribble on photo** are new, and **Remove** works much more reliably: name what to remove.
-  - **Resolution slider** under Generate: a colored word tells you before the run how sharp the selection will come back.
-- **Better Remove with Qwen Image 2.1:** with an optional remove LoRA, Remove runs in 8 steps and removes more cleanly.
+  - **Resolution slider** under Generate: a colored dot and a word tell you before the run how sharp the selection will come back.
+- **Better Remove with Qwen Image 2.1:** with an optional remove LoRA (it needs the Turbo LoRA), Remove runs in 8 steps and removes more cleanly.
 - **Upscale and Refine Image:** the **Mix Source/New** slider now sits in the main window with Kandinsky ImageSR and Flux 3: pull it lower when wrinkles or details look too hard.
 - **True colors:** photos in Adobe RGB, Display P3 or ProPhoto RGB go to the models with their real colors, and results come back in the photo's own color profile.
 - **Models are more flexible now.** A missing LoRA no longer locks the whole model, only the functions that use it. Want one of them later? Download its file in the settings.
 - **PhotoCraft 0.25** works on Windows again.
 - **Interface scale on Linux and macOS:** text, icons and spacing now keep their proportions at every size.
 - **Smaller things:** right-click a setting to reset it to its default, save and load a layout as a JSON file (Templates ▾ in the Layout window), **Open save folder** in the ⋯ menu.
-- **Added in 1.3.6 to 1.3.10:**
+- **Added in 1.3.6:**
   - ★ **Fill Selection, rebuilt:** Change only the selected part of the picture. Improved since 1.3.3. Now for Ideogram 4.6, MiniMax H3 Image, Qwen Image 2.1, Flux 2, Flux 3 and Fibo 2.0. A reference image works with all of them except Fibo 2.0. [How it works](docs/usage-tips.md#fill-selection)
     - "Add something new" with an empty prompt is PxC's Generative Fill, as in Photoshop: the selection blends into its surroundings. With a prompt, "Add something new" puts a new object into your selection (optionally with a reference image).
     - "Edit what's there" changes what is already in the picture: change the style or color of an object, or replace clothes with the help of a reference image. Select a jacket, add a reference picture and have it replaced.
@@ -59,13 +59,11 @@ Many test rounds went into PxC, written with the help of Claude Code. Coming fro
   - **Also new:** Save every image automatically now has one tick per function, custom LoRAs have no limit per model and can be switched off.
   - **Prompt Templates in Fill Selection:** ready sentences for typical edits, with and without a reference image.
   - **MiniMax H3 Image:** "Enhance my Prompt with LLM" is back in Text to Image and Edit image.
-  - **1.3.7, an update for macOS:** Fill and Remove with ×2 or ×3 now open the window to choose a variant. Update with **Update now** in gear ▸ Other settings, or download the new macOS ZIP.
-  - **1.3.8:**
-    - **Models in all your ComfyUI folders:** PxC now also finds models in the folders of an `extra_model_paths.yaml` outside the ComfyUI folder, and you can choose one in gear ▸ Other settings ▸ **Extra model folders (yaml)**.
-    - **Choose a variant:** click the shown variant again to see your picture as it was before the run.
-    - **Draw layout:** drag the corner to make the window any size; a tidier box list.
-    - **Sharper icons** on a Mac with a Retina screen and at every display scaling.
-  - **1.3.9:** a [list of every model file with its folder](docs/models-map.md) for your own model folders; on Linux the window has no title bar of its own; Generate says at once when ComfyUI is not running.
+- **Added in 1.3.7 to 1.3.9:**
+  - **Models in all your ComfyUI folders:** PxC also finds models in the folders of an `extra_model_paths.yaml`, and there is a [list of every model file with its folder](docs/models-map.md).
+  - **Choose a variant:** click the shown variant again to see your picture as it was before the run. On macOS the window to choose now opens too.
+  - **Draw layout:** drag the corner to make the window any size.
+  - **Sharper icons** at every display scaling, and on Linux the window has no title bar of its own.
 
 Bug fixes and all older versions: [Changelog](CHANGELOG.md).
 
@@ -130,7 +128,7 @@ Bug fixes and all older versions: [Changelog](CHANGELOG.md).
 </tr>
 <tr>
 <td width="50%" valign="top"><b>Cut out</b><br><a href="readme-images/new-features/cut-out.jpg"><img src="readme-images/new-features/cut-out.jpg" width="100%"></a><br><small>SAM 3 selects what you click (it turns blue); Use as selection hands it to Fill or Remove.</small></td>
-<td width="50%" valign="top"><b>Sketch to image</b><br><a href="readme-images/examples/sketch-to-image-easel.jpg"><img src="readme-images/examples/sketch-to-image-easel.jpg" width="100%"></a><br><small>Ideogram 4.6 · Style “Photo” · “a woman painting at an easel in a bright studio”</small></td>
+<td width="50%" valign="top"><b>Sketch to image</b><br><a href="readme-images/examples/sketch-to-image-easel.jpg"><img src="readme-images/examples/sketch-to-image-easel.jpg" width="100%"></a><br><small>Ideogram 4.6 · Style “Realistic photo” · “a woman painting at an easel in a bright studio”</small></td>
 </tr>
 </table>
 
@@ -153,21 +151,23 @@ Bug fixes and all older versions: [Changelog](CHANGELOG.md).
   - Kandinsky ImageSR 2.0
   - [your own model files](docs/usage-tips.md#your-models) (experimental, some checkpoints may not work): SD 1.5, SDXL, Pony, Illustrious, NoobAI, SD 3.5, Flux 1, Chroma, Anima
 
+  Some of them are for non-commercial use only, for example Ideogram 4.6, Fibo 2.0 and RMBG-3.0 (used by Replace Background): check the licence on the model page before commercial work.
+
   Not every model offers every function: see [which model offers which function](docs/usage-tips.md#which-model-offers-which-function).
 - **Ten generation modes** (what each does, with tips: [Functions at a glance](docs/usage-tips.md#functions-at-a-glance)):
   - <img src="readme-images/icons/text-to-image.png" alt="" width="20" height="20">&nbsp; [Text to Image](docs/usage-tips.md#text-to-image)
   - <img src="readme-images/icons/layout.png" alt="" width="20" height="20">&nbsp; [Layout to Image](docs/usage-tips.md#layout-to-image): draw boxes where things go
   - <img src="readme-images/icons/expand.png" alt="" width="20" height="20">&nbsp; [Expand Image](docs/usage-tips.md#expand-image)
-  - <img src="readme-images/icons/fill.png" alt="" width="20" height="20">&nbsp; [Fill Selection](docs/usage-tips.md#fill-selection): changes only the area you select; [Add something new](docs/usage-tips.md#add-something-new) or [Edit what's there](docs/usage-tips.md#edit-whats-there), also with an empty prompt or a reference image
+  - <img src="readme-images/icons/fill.png" alt="" width="20" height="20">&nbsp; [Fill Selection](docs/usage-tips.md#fill-selection): changes only the area you select; [Add something new](docs/usage-tips.md#add-something-new) (also with an empty prompt) or [Edit what's there](docs/usage-tips.md#edit-whats-there), both also with a reference image (not with Fibo)
   - <img src="readme-images/icons/remove.png" alt="" width="20" height="20">&nbsp; [Remove Selection](docs/usage-tips.md#remove-selection)
   - <img src="readme-images/icons/background.png" alt="" width="20" height="20">&nbsp; [Replace Background](docs/usage-tips.md#replace-background): your subject stays, everything behind it is new
   - <img src="readme-images/icons/edit.png" alt="" width="20" height="20">&nbsp; [Edit](docs/usage-tips.md#edit), with five modes in a list: [Edit image](docs/usage-tips.md#edit-image) · [Multi image edit](docs/usage-tips.md#multi-image-edit) · [Sketch to image](docs/usage-tips.md#sketch-to-image) · [Scribble on photo](docs/usage-tips.md#scribble-on-photo) · [Scribble with reference](docs/usage-tips.md#scribble-with-reference)
   - <img src="readme-images/icons/refine.png" alt="" width="20" height="20">&nbsp; [Refine Image](docs/usage-tips.md#refine-image)
   - <img src="readme-images/icons/vary.png" alt="" width="20" height="20">&nbsp; [Vary Image](docs/usage-tips.md#vary-image): a new variation of your picture with every click
   - <img src="readme-images/icons/upscale.png" alt="" width="20" height="20">&nbsp; [Upscale](docs/usage-tips.md#upscale)
-- **LLMs included:** tick "Enhance my Prompt with LLM" and a text model rewrites your prompt in detail; in the sketch and scribble modes it reads your drawing and writes the full prompt itself (not with Fibo and MiniMax, which run without it). [More](docs/usage-tips.md#more-features)
+- **LLMs included:** tick "Enhance my Prompt with LLM" and a text model rewrites your prompt in detail; in the sketch and scribble modes it reads your drawing and writes the full prompt itself (not with Fibo and MiniMax, which run without it; with Ideogram 4.6, Sketch to image does it when you tick it). [More](docs/usage-tips.md#more-features)
 - **Variants and choice:** Fill and Remove make three variants; a small window shows them all, one click puts that one in PhotoCraft.
-- <img src="readme-images/icons/cut.png" alt="" width="20" height="20">&nbsp;**Cut out** (BiRefNet, RMBG-2.0, RMBG-3.0, SAM 3): four models cut an object free, with soft masks even behind hair, glass and smoke, or select what you click; as a selection or a new layer with a mask.
+- <img src="readme-images/icons/cut.png" alt="" width="20" height="20">&nbsp;**Cut out** (BiRefNet, RMBG-2.0, RMBG-3.0, SAM 3): four models cut an object free; RMBG-3.0 makes soft masks for hair, glass and smoke, SAM 3 selects what you click. As a selection or a new layer with a mask.
 - **Reference images:** drop, paste or add pictures to the reference slots and name them in the prompt with @.
 - <img src="readme-images/icons/queue.png" alt="" width="20" height="20">&nbsp;**Queue and batch:** add runs while one is on, or run a whole folder; several PxC installations can share one ComfyUI.
 - **Your own prompts and LoRAs:** save any prompt under a name; each model keeps its own custom LoRAs, with trigger words if you use the LoRA Manager.

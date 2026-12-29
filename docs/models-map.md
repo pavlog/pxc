@@ -37,7 +37,7 @@ The same list as plain text, one file per line, for comparing: [models-map.txt](
 |---|---|---|---|---|---|
 | `models/diffusion_models/flux3-image-klein-int8-convrot.safetensors` | Diffusion model | required | 5.8 GB | all functions | `847d8933548afd93df4af2cac2498e70891bf28d9dae06d695f536992e168fe2` |
 | `models/diffusion_models/seedvr2_3b_int8_convrot.safetensors` | Diffusion model | optional | 3.5 GB | SeedVR2 pre-cleaning in Upscale | `c3dec8bcc5916843a8a858572970597462e1f2dc598d6dfd818f6cd40f53a157` |
-| `models/text_encoders/qwen3.5_9b_flux3_prompt_upsampler_w4a8.safetensors` | Text encoder | required | 6.7 GB | Remove Selection | `e5d85a7421d197bf5a12474511936ecabce19a833252f16e9310a983194a4458` |
+| `models/text_encoders/qwen3.5_9b_flux3_prompt_upsampler_w4a8.safetensors` | Text encoder | required | 6.7 GB | all functions | `e5d85a7421d197bf5a12474511936ecabce19a833252f16e9310a983194a4458` |
 | `models/text_encoders/qwen3vl_4b_int8_convrot.safetensors` | Text encoder | required | 4.9 GB | all functions | `32de113cbf8282b02cbff0794b637b9d6676da09314a1db5a30bcea9bf4ee01c` |
 | `models/vae/flux2-vae.safetensors` | VAE | required | 336 MB | all functions | `d64f3a68e1cc4f9f4e29b6e0da38a0204fe9a49f2d4053f0ec1fa1ca02f9c4b5` |
 | `models/vae/seedvr2_ema_vae_fp16.safetensors` | VAE | optional | 501 MB | SeedVR2 pre-cleaning in Upscale | `20678548f420d98d26f11442d3528f8b8c94e57ee046ef93dbb7633da8612ca1` |
