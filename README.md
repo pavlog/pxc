@@ -36,13 +36,13 @@ Many test rounds went into PxC, written with the help of Claude Code. Coming fro
 
 ## New in 1.4.0
 
-- ★ **Replace Background** (Ideogram 4.6): describe the new background; PxC cuts your subject out, paints the background and puts both into PhotoCraft as two layers, with an editable mask on the subject. [How it works](docs/usage-tips.md#replace-background)
-- ★ **Vary Image** (Flux 3, Flux 2, Qwen Image 2.1, Fibo, Krea 2, MiniMax, Z-Image and Ideogram 4.6): one click makes a variation of the open picture, Subtle or Strong, without a prompt if you like (Z-Image and MiniMax need one more file for it, 7.3 GB, and Flux 2 another one, 4.9 GB). [How it works](docs/usage-tips.md#vary-image)
+- ★ **Vary Image** (Flux 3, Flux 2, Qwen Image 2.1, Fibo, Krea 2, MiniMax, Z-Image and Ideogram 4.6): one click makes a variation of the open picture, Subtle or Strong, without a prompt if you like. [How it works](docs/usage-tips.md#vary-image)
 - ★ **Kandinsky ImageSR 2.0 is now easy to install:** the model for Upscale and Refine Image needs no prompt (the Creativity slider sets how much new detail it adds) and now runs on ComfyUI's own nodes, without an add-on. It needs ComfyUI 0.50 or newer; PxC downloads its files ([details](docs/model-downloads.md)).
+- ★ **Replace Background** (Ideogram 4.6): describe the new background; PxC cuts your subject out, paints the background and puts both into PhotoCraft as two layers, with an editable mask on the subject. [How it works](docs/usage-tips.md#replace-background)
 - **Ideogram 4.6 does more:**
-  - **Upscale** makes small, blurry or compressed pictures sharp again and stays close to the original (one extra download, 100 MB).
+  - **Upscale** makes small, blurry or compressed pictures sharp again and stays close to the original (needs a [LoRA](https://huggingface.co/Mayradai/ID4.6_Upscale_lora)).
   - **Sketch to image** and **Scribble on photo** are new, and **Remove** works much more reliably: name what to remove.
-  - **Resolution slider** under Generate: a colored dot and a word tell you before the run how sharp the selection will come back.
+  - **Resolution slider** under Generate: see before you start whether the result will be sharp or soft, and move the slider right for more detail.
 - **Better Remove with Qwen Image 2.1:** with an optional remove LoRA (it needs the Turbo LoRA), Remove runs in 8 steps and removes more cleanly.
 - **Upscale and Refine Image:** the **Mix Source/New** slider now sits in the main window with Kandinsky ImageSR and Flux 3: pull it lower when wrinkles or details look too hard.
 - **True colors:** photos in Adobe RGB, Display P3 or ProPhoto RGB go to the models with their real colors, and results come back in the photo's own color profile.
