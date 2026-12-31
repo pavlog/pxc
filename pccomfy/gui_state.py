@@ -310,6 +310,7 @@ class StateMixin:
             "start_denoise": round(float(self.v_start_denoise.get()), 1),
             "vary": self.v_vary.get(),
             "made_of": self.v_made_of.get().strip(),
+            "own_layer": bool(self.v_own_layer.get()),
             "seed": int(self.v_seed.get()),
             "writer_seed": self._writer_seed_value(),
             "variants": int(self.v_variants.get()),
@@ -390,6 +391,7 @@ class StateMixin:
         self._on_start_denoise()
         put(self.v_vary, "vary", vary.Strength)
         put(self.v_made_of, "made_of", str)
+        put(self.v_own_layer, "own_layer", bool)
         put(self.v_seed, "seed", int)
         put(
             self.v_writer_seed, "writer_seed", lambda v: max(0, int(v))

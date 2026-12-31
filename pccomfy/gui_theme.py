@@ -158,6 +158,8 @@ class ThemeMixin:
             font=font(9),
         )
         s.configure("TLabel", background=BG, foreground=FG)
+        # Tk 9 draws the file list of its Linux dialogs with these colours, clam alone gives light text on white
+        s.configure("Treeview", background=FIELD_BG, foreground=FG)
         # a clicked button keeps no orange focus outline (user 30.10.): after the click the focus goes back to the window
         for cls in ("TButton", "TRadiobutton", "TCheckbutton"):
             self.root.bind_class(cls, "<ButtonRelease-1>", self._drop_focus, add="+")

@@ -190,6 +190,8 @@ _IDEO46_LORA = "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors"
 _IDEO46_RESTORE = "Ideogram\\ID4.6_Up_lora.safetensors"
 _IDEO46_OUTPAINT = "Ideogram\\ideogram-4.6-dev-outpaint.safetensors"
 _MOSS_ULTRA = "Moss\\lenovo_moss.safetensors"
+_QWEN_LIGHT = "qwen\\Qwenimag21_c2-st2000.safetensors"
+_FLUX2_HARMONIZE = "Flux 2\\flux2_klein_rmsharmonize.safetensors"
 _ULTRA = ("Flux 2\\ultra_real_v4.safetensors",)
 _UPSAMPLER = "qwen3.5_9b_flux3_prompt_upsampler_w4a8.safetensors"
 _TAEF2 = "taef2_decoder.pth"  # live preview of the Flux 2 latent: Flux 2, Flux 3, Fibo, MOSS
@@ -273,6 +275,7 @@ TABS: dict[str, TabSpec] = {
                 requires=_ULTRA, nodes=("ColorMatch",), alone=True, nodes_lock=True
             ),  # always in tiles, colours matched by KJNodes (user 12.11.); the pack is a must
             "refine": ModeSpec(requires=_ULTRA, alone=True),
+            "harmonize": ModeSpec(requires=(_FLUX2_HARMONIZE,), alone=True),
             "multi_edit": _CUT_OWN_LLM,  # no 9B fallback file in the list (user 6.11.)
             "sketch": ModeSpec(requires=("qwen3vl_4b_int8_convrot.safetensors",), alone=True),  # its writer (10.11.)
             "scribble": ModeSpec(
@@ -298,6 +301,7 @@ TABS: dict[str, TabSpec] = {
             "upscale": ModeSpec(requires=("qwen3vl_8b_int8_convrot.safetensors",)),
             "refine": ModeSpec(requires=("qwen3vl_8b_int8_convrot.safetensors",)),
             "vary": ModeSpec(requires=(VARY_WRITERS["qwen"],)),
+            "harmonize": ModeSpec(requires=("qwen3vl_8b_int8_convrot.safetensors", _QWEN_LIGHT), alone=True),
             "sketch": ModeSpec(
                 requires=("qwen3vl_8b_int8_convrot.safetensors", "qwen3.5_9b_w4a8_gptq.safetensors"), alone=True
             ),  # its writer w4a8 (16.11. evening, no upsampler)
@@ -579,11 +583,13 @@ FEATURE_USE_BY_MODEL = {
     "flux2": {
         "qwen3vl_4b_int8_convrot.safetensors": f"{_ENHANCE_DESCRIBE}, {_SKETCHES}, Vary Image",
         _ULTRA[0]: "Upscale, Refine Image",
+        _FLUX2_HARMONIZE: "Harmonize",
     },
     "qwen": {
         "qwen3.5_9b_w4a8_gptq.safetensors": f"{_ENHANCE_DESCRIBE}, {_SKETCHES}",  # Sketch writer since 16.11. evening
         "qwen\\qwen_image_2.1_turbo_lora_avg_rank_178_bf16.safetensors": "Turbo LoRA",
         PRUNA_REMOVE: PRUNA_USE,
+        _QWEN_LIGHT: "Harmonize",
     },
     "moss": {"Moss\\lora_dmd2.safetensors": "Turbo LoRA", _MOSS_ULTRA: "UltraReal LoRA (more realistic photos)"},
     "fibo": {"4x-UltraSharpV2.safetensors": "Upscale"},

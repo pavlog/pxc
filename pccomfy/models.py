@@ -202,6 +202,21 @@ REFINE_TIP = "Refine Image keeps the size and redraws fine detail."  # Refine, e
 VARY_TIP = "PxC first writes a description of your picture, then makes the variation from it."
 VARY_PLACEHOLDER = "Leave empty: PxC describes your picture"
 BACKGROUND_TIP = "Your subject is cut out and stays as it is. It gets a layer of its own above the new background."
+HARMONIZE_TIP = (
+    "Put your cut-out object on the top layer, at its place and in its size. "
+    "PxC matches its light, colours and shadow to the picture below."
+)
+# the sentences of the rated round (docs/plan/harmonize.md); the first word is the LoRA's trigger
+QWEN_HARMONIZE = (
+    "pengyu. Apply consistent lighting to the foreground subject, enhance specular highlights, front-back spatial "
+    "relationship, add natural contact shadow, and blend it seamlessly into the background. Keep its identity, shape, "
+    "texture and colours exactly as they are, change only the light and the shadows"
+)
+FLUX2_HARMONIZE = (
+    "rmsharmonize, Organically integrate the object into the scene. Preserve the existing composition, object "
+    "placement, and surroundings."
+)
+HARMONIZE_CONTEXT = 0.4
 BACKGROUND_PLACEHOLDER = "Describe the new background, e.g. a snowy winter forest"  # chosen by the user 22.12.
 T2I_TIP = "A new image is added to the canvas."  # user 3.11.
 LAYOUT_TIP = (
@@ -418,6 +433,8 @@ STOCK_PROMPTS = {
     SKETCH_ILLUSTRATION,
     SKETCH_SCRIBBLE,
     IDEOGRAM_SCRIBBLE,
+    QWEN_HARMONIZE,
+    FLUX2_HARMONIZE,
 }  # texts the window may replace when the mode changes
 # the same templates with the mark used until 21.11. (a page or run saved before): still stock texts
 STOCK_PROMPTS |= {
@@ -490,6 +507,13 @@ QWEN = Model(
             remove_text=True,
             remove_fix=True,
             remove_need_name=True,
+        ),
+        "harmonize": Mode(
+            "qwen-image-21-harmonize.json",
+            {"base_res": 1024, "turbo": False, "layer_mask": "none", "context": HARMONIZE_CONTEXT},
+            QWEN_HARMONIZE,
+            prompt_tip=HARMONIZE_TIP,
+            run_as="edit",
         ),
         # native 2K upscale: no upscaler node and no LoRA, 25 steps; the result is about the scale factor times the picture, up to 16 MP
         "upscale": Mode("qwen-image-21-upscale.json", dict(scale=1.5, turbo=False, context=0.0), QWEN_UPSCALE_DEFAULT),
@@ -570,6 +594,13 @@ FLUX2 = Model(
             remove_text=True,
             remove_style="F",
             remove_fix=True,
+        ),
+        "harmonize": Mode(
+            "flux2-klein-harmonize.json",
+            {"base_res": 1024, "layer_mask": "none", "context": HARMONIZE_CONTEXT},
+            FLUX2_HARMONIZE,
+            prompt_tip=HARMONIZE_TIP,
+            run_as="edit",
         ),
         "outpaint": Mode(
             "flux2-klein-edit.json", dict(base_res=1024, layer_mask="soft")

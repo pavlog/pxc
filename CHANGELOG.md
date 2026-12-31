@@ -6,6 +6,46 @@ entry here.
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-31
+
+A new function, Harmonize (experimental), and many fixes: PxC starts next to programs that use PhotoCraft's port, the ComfyUI address may contain a path, and the file dialogs on Linux with Tk 9 are readable again.
+
+### Updating from 1.4.0
+- **Installed with git:** in gear ▸ Other settings press **Check now**, then **Update now**, and restart PxC.
+- **Installed from the ZIP (Windows, Linux):** download **Source code (zip)** below and close PxC. Open the ZIP, go into its folder
+  `pxc-<version>` and copy everything in it over your PxC folder (replace the files), then start PxC. Your settings stay;
+  the setup script need not run again.
+- **Portable ZIP** (`pxc-1.4.1-windows-portable.zip`): close PxC and copy what is in its folder `PxC` over your PxC
+  folder. New installs on Windows can take it too; it starts with its own, fresh settings.
+- **macOS (beta):** download `pxc-1.4.1-macos.zip` below, close PxC and copy what is in its folder `pxc` over your PxC
+  folder. If macOS then blocks `PxC.command`: System Settings ▸ Privacy & Security ▸ **Open Anyway**.
+- **Harmonize needs one new file per model** (Qwen Image 2.1: 168 MB, Flux 2: 331 MB): **Download missing files** in the
+  settings gets it. The one for Flux 2 is for non-commercial use only.
+- Coming from 1.3.10 or older? Read [Updating from 1.3.10](https://github.com/phil-haderer/pxc/releases/tag/v1.4.0) first.
+
+### Added
+- **Harmonize** (Qwen Image 2.1, Flux 2; experimental, will be improved further): matches the light, colors and shadow of a cut-out object on the top layer to the picture below it. The result is one new layer; tick "Keep object on its own layer (with mask)" to get only the object and its shadow.
+
+### Changed
+- Layout to Image: the Layout window closes when you choose another function. Your boxes are kept.
+- Typing @ in the prompt lists the open picture by its name for the model, for example "<image1> your canvas picture".
+- Ideogram 4.6, Resolution slider: **Auto** is now a switch that always stays visible, blue while it is on.
+- Input fields are a little darker and light blue texts a little brighter, so both are easier to read.
+
+### Fixed
+- Tooltips no longer pop up while you drag a slider.
+- Ideogram 4.6, Resolution slider: Auto follows a new selection faster.
+- Linux with Tk 9: file and folder names in the file dialogs are readable again, no longer white on white (issue #19).
+- Long lists (many checkpoints or custom prompts) stay on the screen and scroll.
+- PxC starts when another program, such as Radarr, uses PhotoCraft's port 7878: it takes the next free port.
+- ComfyUI address: a path is allowed, for example https://server:9999/comfyui (issue #18).
+- ComfyUI start file: a folder with & in its name works.
+- Custom LoRAs: Enter takes the LoRA whose name you typed in full, not another one with a similar name.
+- Reference images: after you remove one, the names of the others in your prompt still mean the same pictures.
+- Ideogram 4.6, Resolution slider: the tooltip names the right place of the Auto button.
+- Layout to Image: a small Layout window no longer cuts off its buttons. Generate moves to a line of its own, and the window grows while it needs more height.
+- Refine Image with Fibo and MiniMax: the Mix Source/New slider in the Advanced settings works.
+
 ## [1.4.0] - 2026-12-29
 
 Two new functions, Replace Background and Vary Image, much more for Ideogram 4.6, Kandinsky ImageSR without an add-on, and true colors for photos with a color profile. Works with PhotoCraft 0.25 on Windows again.

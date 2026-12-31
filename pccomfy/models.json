@@ -161,6 +161,22 @@
    "sha256": "d544247e3d70a8476f447ae5ad7f6955b3d0a4db9509f7344bbf8f38b4e6662c"
   },
   {
+   "name": "qwen\\Qwenimag21_c2-st2000.safetensors",
+   "kind": "lora",
+   "url": "https://huggingface.co/RunningHubAI/rh-qwen-image-2.1-lora-2104918997757157378/resolve/main/Qwenimag21_c2-st2000.safetensors",
+   "note": "RunningHub rh-qwen-image-2.1-lora (light and shadow blending), no licence of its own named; the Qwen research licence of the model applies",
+   "size": 167830408,
+   "sha256": "b32903f74a8afb9e7f80ceba513734f63865eb24588eedae87e3dd31478e4749"
+  },
+  {
+   "name": "Flux 2\\flux2_klein_rmsharmonize.safetensors",
+   "kind": "lora",
+   "url": "https://huggingface.co/rmstools/RMSharmonize-FLUX.2-klein-9B-harmonization-lora/resolve/main/flux2_klein_rmsharmonize.safetensors",
+   "note": "rmstools RMSharmonize for FLUX.2 Klein 9B, licence: FLUX Non-Commercial",
+   "size": 331379368,
+   "sha256": "75077d6b0411576517793be6c5e9735438f942c9abcb2b302f867595f1bcd596"
+  },
+  {
    "name": "Flux 2\\ultra_real_v4.safetensors",
    "kind": "lora",
    "url": "https://civitai.com/api/download/models/2846977",

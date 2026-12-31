@@ -332,6 +332,8 @@ SHAPES.update(
             [(3, 9), (9, 3)],
             [(16.5, 9.5), (21, 5)],
         ],
+        # Harmonize: two circles that overlap, the object and its surroundings
+        "fn-harmonize": [_circle(9, 12, 6.5), _circle(15, 12, 6.5)],
         "fn-edit": [_star(10, 13, 7.5, 0.25)] + _plus(19, 5, 2) + _plus(19.5, 18, 1.4),
         "fn-multi_edit": [
             [(18, 22), (4, 22)] + _arc(4, 20, 2, 90, 180) + [(2, 8)],

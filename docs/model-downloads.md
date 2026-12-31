@@ -59,6 +59,7 @@ Needed for some functions (without such a file only the functions named beside i
 | File and its ComfyUI folder | Needed for | Size | Download |
 |---|---|---|---|
 | `qwen3vl_4b_int8_convrot.safetensors`<br>`models/text_encoders` | Enhance my Prompt with LLM, Describe Canvas, Describe Multi Image Slot, Sketch to image, Scribble on photo, Scribble with reference, Vary Image | 4.9 GB | [Hugging Face: Comfy-Org/Krea-2](https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_int8_convrot.safetensors) |
+| `flux2_klein_rmsharmonize.safetensors`<br>`models/loras/Flux 2` | Harmonize | 331 MB | [Hugging Face: rmstools/RMSharmonize-FLUX.2-klein-9B-harmonization-lora](https://huggingface.co/rmstools/RMSharmonize-FLUX.2-klein-9B-harmonization-lora/resolve/main/flux2_klein_rmsharmonize.safetensors) |
 | `ultra_real_v4.safetensors`<br>`models/loras/Flux 2` | Upscale, Refine Image | 166 MB | [Civitai](https://civitai.com/api/download/models/2846977) (Civitai may ask you to log in) |
 
 Optional extras (all functions work without these files):
@@ -232,6 +233,7 @@ Needed for some functions (without such a file only the functions named beside i
 | File and its ComfyUI folder | Needed for | Size | Download |
 |---|---|---|---|
 | `qwen3.5_9b_w4a8_gptq.safetensors`<br>`models/text_encoders` | Enhance my Prompt with LLM, Describe Canvas, Describe Multi Image Slot, Sketch to image, Scribble on photo, Scribble with reference | 7.3 GB | [Hugging Face: Comfy-Org/MOSS-Image](https://huggingface.co/Comfy-Org/MOSS-Image/resolve/main/text_encoders/qwen3.5_9b_w4a8_gptq.safetensors) |
+| `Qwenimag21_c2-st2000.safetensors`<br>`models/loras/qwen` | Harmonize | 168 MB | [Hugging Face: RunningHubAI/rh-qwen-image-2.1-lora-2104918997757157378](https://huggingface.co/RunningHubAI/rh-qwen-image-2.1-lora-2104918997757157378/resolve/main/Qwenimag21_c2-st2000.safetensors) |
 
 Optional extras (all functions work without these files):
 

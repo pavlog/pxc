@@ -26,6 +26,10 @@ STATUS_FADE_RETRY_MS = 1000  # while the mouse is on the line or something works
 STATUS_FADE_AFTER_HOVER_MS = 2000  # the mouse left the line: this long before it goes
 
 
+# ×n one picture after the other, not as one batch
+ONE_BY_ONE_MODES = ("sketch", "scribble", "multi_edit", "inpaint", "remove", "outpaint", "harmonize")
+
+
 def status_fade_ms(msg: str) -> int:
     """How long a plain message stays: 4 s, a long one a little longer, at most 8 s."""
     extra = max(0, len(msg) - STATUS_FADE_FREE_CHARS) * STATUS_FADE_PER_CHAR_MS
@@ -302,9 +306,11 @@ class RunMixin:
             start_denoise=self._start_denoise_value(),
             vary=self._vary_way(),
             background=self._background_way(),
+            harmonize=self._harmonize_way(),
         )
         req.variants = min(req.variants, self._choice_limit())
-        req.choose = self._choice_wanted(self._run_mode(), req.variants)  # Fill / Remove ×n: the variant window (5.12.)
+        # Fill / Remove / Harmonize ×n: the variant window (5.12.)
+        req.choose = self._choice_wanted(self.v_mode.get(), req.variants)
         if (
             m is not None and m.key in SDXL_KEYS
         ):  # SDXL (SX5): the checkpoint of the list under the chips, its Advanced rows
@@ -330,7 +336,7 @@ class RunMixin:
         req.autosave = self._autosave_meta()  # "Save every image from these modes automatically" (user 4.12.)
         # ×n one after the other (user 24.11., A), Fill, Remove and Expand too (user 28.11.: "x3 dass 3 bilder erzeugt werden",
         # each with its own row, ✕ and ↻)
-        req.one_by_one = self.v_mode.get() in ("sketch", "scribble", "multi_edit", "inpaint", "remove", "outpaint")
+        req.one_by_one = self.v_mode.get() in ONE_BY_ONE_MODES
         req.scribble_object = bool(
             req.scribble and spec is not None and spec.scribble_object_mask
         )  # MiniMax (user 21.11.)
@@ -401,7 +407,7 @@ class RunMixin:
             except (tk.TclError, ValueError):
                 pass
         try:
-            if self._run_mode() in SCALE_MODES and float(self.v_detail.get()) < 0.995:
+            if self.v_mode.get() in SCALE_MODES and float(self.v_detail.get()) < 0.995:
                 parts.append(f"mix{round(float(self.v_detail.get()) * 100)}")
         except (tk.TclError, ValueError):
             pass
@@ -746,10 +752,12 @@ class RunMixin:
                 # how Scribble on photo found the scribble is no longer in the line (user 10.11.: it made the line too long, cut off)
                 made = f"{choose} variants to choose from" if choose else made_text(total, docs)
                 zoom = zoom_text(res.get("zoomed"), choose or max(1, total)) if len(runs) == 1 else ""
+                # in front: the end of a long line is cut off
+                cut = cut_text(res.get("cut"), choose or max(1, total)) if len(runs) == 1 else ""
                 self.events.put(
                     (
                         "done",
-                        f"Done · seed {res['seed']} · {made}{seam_text} · {duration_text(time.monotonic() - t_start)}{zoom}",
+                        f"Done{cut} · seed {res['seed']} · {made}{seam_text} · {duration_text(time.monotonic() - t_start)}{zoom}",
                     )
                 )
                 handed = True

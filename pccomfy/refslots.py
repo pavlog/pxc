@@ -83,25 +83,56 @@ def retag(text: str, old_style: str, new_style: str) -> str:
     return _tag_regex(old_style).sub(conv, text)
 
 
+def _tag_styles() -> list[str]:
+    """The naming rules of all models."""
+    from . import models
+
+    return sorted({m.tag_style for m in models.MODELS if m.tag_style})
+
+
 def to_style(text: str, style: str) -> str:
     """The prompt with the image names of every model's rule written by `style` ("image 2" -> "<Picture 2>" for MiniMax):
     a typed "image 2" reached MiniMax and Qwen as it was (T1 5.12.); the window only converted on a model change or @."""
     if not text or not style:
         return text
-    from . import models
-
-    for old in sorted({m.tag_style for m in models.MODELS if m.tag_style and m.tag_style != style}):
+    for old in (s for s in _tag_styles() if s != style):
         text = retag(text, old, style)
     return text
+
+
+REMOVED_NAMED = "Check your prompt: The removed image was named in it."
+
+
+def without_reference(text: str, number: int, description: str = "") -> tuple[str, bool]:
+    """The prompt after reference image `number` (2 = the first) was taken out: the names behind it count one down, so
+    they stay with their pictures; its own name goes, with the line of its description. Second value: its name stood in
+    the user's own words."""
+    styles = _tag_styles()
+    if description:
+        own = {f"{s.format(n=number, i=number - 1)}: {description}" for s in styles}
+        text = "\n".join(line for line in text.split("\n") if line.strip() not in own)
+    named = False
+    for style in styles:
+        first = 0 if "{i}" in style else 1  # the picture's own number
+
+        def conv(m, style=style, first=first):
+            nonlocal named
+            n = int(m.group("n")) + 1 - first
+            if n == number:
+                named = True
+                return ""
+            return m.group(0) if n < number or n > MAX_TAG else m.group("gap") + style.format(n=n - 1, i=n - 2)
+
+        pat = _tag_regex(style).pattern.replace(r"(\d{1,2})", r"(?P<n>\d{1,2})")
+        text = re.sub(rf"(?P<gap>[ ]?){pat}", conv, text)
+    return text, named
 
 
 def reference_tags(text: str) -> list[str]:
     """The tags in `text` that name a reference image (image 2 or later) by the rule of any model: "<image2>", "image 2",
     "<ref_image_1>", "<image_2>", "<Picture 2>" (Reference at scribble), in the order they stand."""
-    from . import models
-
     found = []
-    for style in {m.tag_style for m in models.MODELS if m.tag_style}:
+    for style in _tag_styles():
         zero = "{i}" in style
         found += [
             (x.start(), x.group(0))
@@ -1641,11 +1672,35 @@ class RefSlotsMixin:
 
     # ---- one slot ----
     def _refs_remove(self, k: int):
-        if k < len(self.refslots.items):
+        named, items = False, self.refslots.items
+        if k < len(items):
+            description, last = items[k].description, k == len(items) - 1
             self.refslots.remove(k)
+            if not last:  # the last one: no other picture takes its name, a new one can come in its place
+                named = self._refs_unname(k + 2, description)
         self._ref_busy.clear()
-        self._refs_say("")
+        self._refs_say(REMOVED_NAMED if named else "")
         self._refs_redraw()
+
+    def _refs_unname(self, number: int, description: str) -> bool:
+        """Image `number` is gone: the names in the prompt, and in the texts waiting aside, follow (one undo step). True
+        when its own name stood in the prompt."""
+        aside = getattr(self, "_sketch_away", None)
+        if isinstance(aside, dict):
+            for key, v in list(aside.items()):
+                if isinstance(v, str):
+                    aside[key] = without_reference(v, number, description)[0]
+        t = getattr(self, "t_prompt", None)
+        if t is None or str(t.cget("state")) == "disabled":
+            return False
+        cur = t.get("1.0", "end").rstrip("\n")
+        new, named = without_reference(cur, number, description)
+        if new != cur:
+            t.edit_separator()
+            t.delete("1.0", "end")
+            t.insert("1.0", new.lstrip() if named else new)
+            t.edit_separator()
+        return named
 
     def _cut_file_ok(self) -> bool:
         """False only when ComfyUI was read and birefnet.safetensors is not listed (not read yet: the click tries)."""

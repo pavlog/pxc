@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from .refslots import spaced_tag
 
-PICTURE_TITLE = "canvas"  # the picture in PhotoCraft
+PICTURE_NAME = "your canvas picture"  # the picture in PhotoCraft, after its name for the model ("<image1>")
 TIP = "Type @ in the prompt to pick from your reference images"  # Multi image edit's tip under the prompt (user 28.11.; models.MULTI_EDIT_TIP)
 MAX_QUERY = 40  # an @ further back than this is not a search any more (an e-mail address, old text)
 LEADS = "([{\"'“‘"  # an @ right after one of these starts a search too; after a letter or digit it does not (name@mail)
@@ -45,7 +45,7 @@ def entries(slots, picture: bool = True) -> list[dict]:
         for k, it in enumerate(slots.active)
     ]
     if picture:
-        rows.append(dict(tag=slots.picture_tag(), title=PICTURE_TITLE, name="image 1", image=None, number=1))
+        rows.append(dict(tag=slots.picture_tag(), title=slots.picture_tag(), name=PICTURE_NAME, image=None, number=1))
     return rows
 
 
@@ -250,8 +250,7 @@ class AtPicker:
         title = tk.Label(f, text=r["title"], bg=PANEL, fg=FG, font=font(9), bd=0, anchor="w")
         title.pack(side="left")
         name = tk.Label(f, text=r["name"], bg=PANEL, fg=MUTED, font=font(8), bd=0, anchor="w")
-        if r["name"] != "image 1":
-            name.pack(side="left", padx=(int(self.px(8)), int(self.px(6))), fill="x", expand=True)
+        name.pack(side="left", padx=(int(self.px(8)), int(self.px(6))), fill="x", expand=True)
         for w in (f, pic, title, name):
             w.bind("<Enter>", lambda e, i=i: self._hover(i))
             w.bind("<ButtonPress-1>", lambda e, i=i: (self.pick(i), "break")[1])

@@ -5,6 +5,7 @@ from __future__ import annotations
 import random
 
 from . import custom_prompts, fill_templates, hostos, manifest, spacing, styles, workflows
+from .monitorarea import monitor_area
 from .popmenu import PopMenu
 from .gui_theme import base_style
 from .stylegrid import StyleGrid
@@ -1557,30 +1558,9 @@ class PromptMixin:
         """(x0, y0, x1, y1) of the monitor under the point (Windows API); the window may sit on a second monitor, where Tk's
         screen size (the first monitor) is wrong. Falls back to Tk's screen. ``work``: the work area, i.e. without the
         taskbar (as Windows reports it, whatever its height or side); without the API a guessed taskbar is taken off."""
-        try:
-            import ctypes
-            from ctypes import wintypes
-
-            u = ctypes.windll.user32
-            u.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
-            u.MonitorFromPoint.restype = wintypes.HANDLE
-
-            class MI(ctypes.Structure):
-                _fields_ = [
-                    ("cbSize", wintypes.DWORD),
-                    ("rcMonitor", wintypes.RECT),
-                    ("rcWork", wintypes.RECT),
-                    ("dwFlags", wintypes.DWORD),
-                ]
-
-            mi = MI()
-            mi.cbSize = ctypes.sizeof(MI)
-            hm = u.MonitorFromPoint(wintypes.POINT(px, py), 2)  # 2 = the nearest monitor
-            if hm and u.GetMonitorInfoW(hm, ctypes.byref(mi)):
-                r = mi.rcWork if work else mi.rcMonitor
-                return r.left, r.top, r.right, r.bottom
-        except Exception:
-            pass
+        got = monitor_area(px, py, work)
+        if got is not None:
+            return got
         if work and hostos.IS_MAC:  # macOS: without the menu bar on top and the Dock (G55, Mac VM 9.12.)
             area = hostos.mac_work_area()
             if area is not None:

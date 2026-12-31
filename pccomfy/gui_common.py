@@ -18,6 +18,7 @@ from . import config as cfgmod
 from . import exactfont, fonts, hostos, icons, kandinsky, models, winlink
 from .bridge import Bridge, BridgeError, Request, mask_is_used, prompt_phase_nodes
 from .comfy import Cancelled, ComfyError, ComfyUI
+from .monitorarea import monitor_area
 from .photocraft import PhotoCraft, PhotoCraftError
 from .refslots import REF_MAX_MP, REF_MP
 from .workflows import _tags as workflows_tags
@@ -133,19 +134,23 @@ SMART_GRADE_COLOUR = {"sharp": "#39A95D", "slightly soft": "#e8c547", "soft": "#
 SMART_TIP = (
     "How many pixels the model paints your selection with. Left: the model's usual size, the quickest. "
     "Further right: up to four times as many pixels, sharper on large selections, but slower and it needs more "
-    "graphics memory. Never more than your selection has. Click Auto at the end of the row and PxC sets it just high "
-    "enough that your selection comes back sharp; move it yourself and Auto switches off."
+    "graphics memory. Never more than your selection has. Click Auto to the left of the slider and PxC sets it just "
+    "high enough that your selection comes back sharp; move it yourself and Auto switches off."
 )
 SMART_AUTO_TIP = (
-    "Auto: the slider goes just high enough that your selection comes back sharp, and follows each new selection."
+    "Auto: the slider goes just high enough that your selection comes back sharp, and follows each new selection. "
+    "Blue = on; click again to switch it off."
 )
 SMART_TIP_WHOLE = (  # the functions that send the whole picture (Edit and its tabs, Replace Background)
     "How many pixels the model paints your picture with. Left: the model's usual size, the quickest. "
     "Further right: up to four times as many pixels, sharper on large pictures, but slower and it needs more "
-    "graphics memory. Never more than your picture has. Click Auto at the end of the row and PxC sets it just high "
-    "enough that your picture comes back sharp; move it yourself and Auto switches off."
+    "graphics memory. Never more than your picture has. Click Auto to the left of the slider and PxC sets it just "
+    "high enough that your picture comes back sharp; move it yourself and Auto switches off."
 )
-SMART_AUTO_TIP_WHOLE = "Auto: the slider goes just high enough that your picture comes back sharp."
+SMART_AUTO_TIP_WHOLE = (
+    "Auto: the slider goes just high enough that your picture comes back sharp. "
+    "Blue = on; click again to switch it off."
+)
 SMART_AUTO_TIP_TOP = " Auto stays below a size that ran out of graphics memory on this computer."
 SMART_BLURRY_TIP = " To get it sharp: move the slider to the right, or select a smaller area."
 SMART_BLURRY_TIP_TOP = " To get it sharp: select a smaller area."
@@ -171,6 +176,10 @@ SMART_OOM = "Not enough graphics memory: move Resolution further left."
 CONTEXT_TIP = (
     "How much of the surroundings the model sees around your selection, on each side. More: light and shadows fit "
     "and are not cut off. Less: sharper in large selections, more of the picture stays untouched, and it is faster."
+)
+HARMONIZE_CONTEXT_TIP = (
+    "How much of the picture around the object the model sees and may change, on each side. Give it more when the "
+    "shadow is long or gets cut off; less keeps a small object sharper."
 )
 CONTEXT_TIP_NATIVE = " For more Context without losing sharpness, switch on “Send selection in original size”."
 NATIVE_TIP_WARN = (
@@ -254,6 +263,7 @@ MODE_LABELS = [
     ("inpaint", "Fill Selection"),
     ("remove", "Remove Selection"),
     ("background", "Replace Background"),  # user 22.12.: its own function, below Remove
+    ("harmonize", "Harmonize"),
     (
         "edit",
         "Edit",
@@ -288,6 +298,7 @@ SHORT_MODES = {
     "scribble": "Scribble",
     "remove": "Remove Selection",
     "background": "Replace Background",
+    "harmonize": "Harmonize",
     "upscale": "Upscale",
     "refine": "Refine",
     "vary": "Vary",
@@ -735,6 +746,10 @@ def tip_window(parent, text: str, x: int, y: int):
     return tip
 
 
+DRAG_EVENT = "<<SliderUsed>>"  # a slider answers <Button-1> itself, so its tooltip never sees <ButtonPress>
+BUTTON1_HELD = 0x0100  # Tk's state bit of the left button
+
+
 class Tooltip:
     """Small hover tooltip for any tk/ttk widget."""
 
@@ -743,9 +758,12 @@ class Tooltip:
         widget.bind("<Enter>", self._schedule, add="+")
         widget.bind("<Leave>", self._hide, add="+")
         widget.bind("<ButtonPress>", self._hide, add="+")
+        widget.bind(DRAG_EVENT, self._hide, add="+")
 
-    def _schedule(self, _e=None):
+    def _schedule(self, e=None):
         self._hide()
+        if isinstance(getattr(e, "state", None), int) and e.state & BUTTON1_HELD:
+            return  # dragged out of the widget and back
         self._job = later(self.widget, self.delay, self._show)
 
     def _show(self):
@@ -989,6 +1007,7 @@ class Slider(tk.Canvas):
             pass
 
     def _click(self, e):
+        self.event_generate(DRAG_EVENT)
         if not self._on():
             return "break"
         x0, x1 = self._ends()
@@ -1342,29 +1361,9 @@ def monitor_left(x: int, y: int) -> int:
     """The left edge of the monitor under the point (Windows API); elsewhere 0, or no limit for a point left of 0 (a monitor
     left of the main one), so a list is never moved onto another monitor (user 9.12.: the Sampler list opened on the
     other screen)."""
-    try:
-        import ctypes
-        from ctypes import wintypes
-
-        u = ctypes.windll.user32
-
-        class MI(ctypes.Structure):
-            _fields_ = [
-                ("cbSize", wintypes.DWORD),
-                ("rcMonitor", wintypes.RECT),
-                ("rcWork", wintypes.RECT),
-                ("dwFlags", wintypes.DWORD),
-            ]
-
-        u.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
-        u.MonitorFromPoint.restype = wintypes.HANDLE
-        mi = MI()
-        mi.cbSize = ctypes.sizeof(MI)
-        hm = u.MonitorFromPoint(wintypes.POINT(int(x), int(y)), 2)  # 2 = the nearest monitor
-        if hm and u.GetMonitorInfoW(hm, ctypes.byref(mi)):
-            return int(mi.rcMonitor.left)
-    except Exception:
-        pass
+    area = monitor_area(x, y)
+    if area is not None:
+        return int(area[0])
     return min(0, int(x))
 
 
@@ -1541,15 +1540,15 @@ TIP_BG, TIP_FG, TIP_BORDER = (
     "#ffffff",
     "#5c5c5c",
 )  # tooltips like a button: white on PANEL, the window frame's grey round it (user 28.11.)
-FIELD_BG = "#474747"  # the boxes you type a number or name into (Steps, CFG, Seed, Sampler, slider values): a little darker than BG, so they no longer look like buttons (user 28.11.)
+FIELD_BG = "#424242"  # the boxes you type a number or name into (Steps, CFG, Seed, Sampler, slider values): a little darker than BG, so they no longer look like buttons (user 28.11.)
 SLOT_BG = "#e6e6e6"  # the reference-image slots: light grey, the same grey as the slider fill (user 12.11., was light blue); keep refslots.thumbnail_png's default in step
 SLOT_FG, SLOT_MUTED, SLOT_DISABLED = (
     "#1f1f1f",
     "#555555",
     "#a0a0a0",
 )  # text and icons on SLOT_BG: dark, because the slot is light
-HINT_TEXT = "#82b8f7"  # the tip under the prompt: a little brighter than ACCENT_TEXT, for reading (user 3.11.)
-ACCENT_TEXT = "#6aaaf5"  # the blue for text and thin lines on the grey (the exact blue is too dark there: 2.3 : 1 on BG, this 3.2 : 1 like the old orange)
+HINT_TEXT = "#9bc7f9"  # the tip under the prompt: a little brighter than ACCENT_TEXT, for reading (user 3.11.)
+ACCENT_TEXT = "#82b8f7"  # the blue for text and thin lines on the grey (the exact blue is too dark there: 2.3 : 1 on BG, this 3.7 : 1)
 NA_RED = "#ff6b6b"  # text of a tab that is not available (model files missing); 5.3 : 1 on PANEL
 PROMPT_PADX, PROMPT_PADY = (
     6,
@@ -1599,6 +1598,7 @@ NO_LLM_MODES = (
     "layout",
     "vary",
     "background",
+    "harmonize",
 ) + SCALE_MODES  # no "Enhance my Prompt with LLM" row: fixed or ready-made prompts (user 30.10.);
 # Sketch: the upsampler always runs with Flux 3, Flux 2 and Qwen, Fibo never has one (user 10.11.)
 EDIT_MODES = (
@@ -1654,6 +1654,15 @@ def zoom_text(zoomed, total: int = 1) -> str:
         return ""
     which = "" if total <= 1 else " in " + ", ".join(f"#{z}" for z in zoomed)
     return f" · the picture around the box moved{which}: run it again with a new seed"
+
+
+def cut_text(cut, total: int = 1) -> str:
+    """Harmonize: the hint in the "Done" line when the crop cut a shadow off (bridge `cut`, the variants by number)."""
+    cut = sorted({int(z) for z in (cut or ())})
+    if not cut:
+        return ""
+    which = "" if total <= 1 else " in " + ", ".join(f"#{z}" for z in cut)
+    return f" · shadow cut off{which}: raise Context"
 
 
 MIX_TIP = (
@@ -1869,6 +1878,8 @@ __all__ = [
     "SMART_OOM",
     "smart_dot_tip",
     "CONTEXT_TIP",
+    "HARMONIZE_CONTEXT_TIP",
+    "cut_text",
     "CONTEXT_TIP_NATIVE",
     "NATIVE_TIP_SEL",
     "NATIVE_TIP_WARN",

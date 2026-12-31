@@ -480,6 +480,11 @@ class LayoutWinMixin:
             self.b_layout, LAYOUT_BUTTON_TIP
         )  # Clear all is in the Layout window (G15, user 3.12.)
 
+    def _ly_leave(self):
+        """Another function was chosen: the window closes, its Generate would start that one without the boxes."""
+        if self.v_mode.get() != "layout" and self._alive(getattr(self, "_layout_win", None)):
+            self._ly_close()
+
     def _update_layout_row(self):
         f = getattr(self, "f_layout", None)
         if f is None:
@@ -547,6 +552,8 @@ class LayoutWinMixin:
         self._ly_rubber = None
         self._ly_side = self.__dict__.get("_ly_side", LAYOUT_SIDE)
         self._ly_free = self.__dict__.get("_ly_free")  # (width, height) once the corner grip sized the window (G130)
+        self._ly_geo = None  # the size _ly_room gave the window last
+        self._ly_go_wrapped = False  # Generate in a line of its own under the JSON buttons
         self._ly_aspect = self.__dict__.get("_ly_aspect", 1.0)
         self._ly_filling = False  # the fields are being filled from the box: no change back
         self._ly_q = queue.Queue()
@@ -867,8 +874,7 @@ class LayoutWinMixin:
         grip.bind("<ButtonPress-1>", self._ly_grip_start)
         grip.bind("<B1-Motion>", self._ly_grip_move)
         Tooltip(grip, LAYOUT_GRIP_TIP)
-        if self._ly_free is not None:
-            win.geometry(f"{self._ly_free[0]}x{self._ly_free[1]}")
+        self._ly_room()
 
         cv = self.cv_ly
         cv.bind("<ButtonPress-1>", lambda e: self._ly_down(e, cycle=False))
@@ -1196,7 +1202,13 @@ class LayoutWinMixin:
                 win.geometry(f"{w}x{h}")
                 self._ly_fit()
             win.update_idletasks()
-            self._ly_grip = (e.x_root, e.y_root, w, h, int(win.winfo_reqwidth()), int(win.winfo_reqheight()))
+            min_w, min_h = int(win.winfo_reqwidth()), int(win.winfo_reqheight())
+            if not self._ly_go_wrapped:  # narrower still: Generate can go into a line of its own
+                self._ly_go_wrap(True)
+                win.update_idletasks()
+                min_w = int(win.winfo_reqwidth())
+                self._ly_go_wrap(False)
+            self._ly_grip = (e.x_root, e.y_root, w, h, min_w, min_h)
         except (tk.TclError, AttributeError):
             self._ly_grip = None
 
@@ -1207,9 +1219,35 @@ class LayoutWinMixin:
             return
         x, y, w, h, min_w, min_h = g
         self._ly_free = (max(min_w, w + e.x_root - x), max(min_h, h + e.y_root - y))
+        self._ly_room()
+
+    def _ly_go_wrap(self, on: bool):
+        if on != self.__dict__.get("_ly_go_wrapped", False):
+            self._ly_go_wrapped = on
+            self._ly_place_go()
+
+    def _ly_room(self):
+        """Sized freely: the window has the size the grip gave it, and room for all it shows. Buttons that do not fit
+        side by side: Generate gets a line of its own. What still does not fit makes the window larger, only as long as
+        it is needed (`_ly_free` stays the user's size)."""
+        free, win = self.__dict__.get("_ly_free"), getattr(self, "_layout_win", None)
+        if free is None or self.__dict__.get("_ly_min") or not self._alive(win):
+            return
         try:
-            win.geometry(f"{self._ly_free[0]}x{self._ly_free[1]}")
-        except tk.TclError:
+            win.update_idletasks()
+            hint = self.f_ly_hint
+            # both margins from the left one: the widths of window and rows change one after the other
+            margins = 2 * max(0, int(self.f_ly_bar.winfo_rootx()) - int(win.winfo_rootx()))
+            left = [w for w in self._ly_go_row().pack_slaves() if w is not hint]
+            need = int(hint.winfo_reqwidth()) + sum(int(w.winfo_reqwidth()) + self._px(4) for w in left)
+            self._ly_go_wrap(need > free[0] - margins)
+            win.update_idletasks()
+            size = max(free[0], int(win.winfo_reqwidth())), max(free[1], int(win.winfo_reqheight()))
+            if size != self._ly_geo:
+                self._ly_geo = size
+                win.geometry(f"{size[0]}x{size[1]}")
+                self._ly_idle(self._ly_room)  # a new width can wrap the row over the canvas: then it needs more height
+        except (tk.TclError, AttributeError):
             pass
 
     # ---------- the picture behind the boxes (LB5, user 13.12.) ----------
@@ -1507,7 +1545,11 @@ class LayoutWinMixin:
             hint.pack_forget()
             first = row.pack_slaves()
             # first in the packing order: in a narrow window it keeps its width
-            hint.pack(side="right", **({"before": first[0]} if first else {"in_": row}))
+            place = {"before": first[0]} if first else {"in_": row}
+            if self.__dict__.get("_ly_go_wrapped"):
+                hint.pack(side="bottom", anchor="e", pady=(self._px(4), 0), **place)
+            else:
+                hint.pack(side="right", **place)
             if self.lbl_ly_warn.winfo_manager():
                 self.lbl_ly_warn.pack_forget()
                 self._ly_place_warn()
@@ -1947,10 +1989,7 @@ class LayoutWinMixin:
         if free is not None and self._alive(win):
             step = self._px(LAYOUT_LIST_W) + self._px(4)
             self._ly_free = (max(1, free[0] + (step if self._ly_list_open else -step)), free[1])
-            try:
-                win.geometry(f"{self._ly_free[0]}x{self._ly_free[1]}")
-            except tk.TclError:
-                pass
+            self._ly_room()
         self._ly_fit()
 
     def _ly_list_show(self):
@@ -2452,6 +2491,7 @@ class LayoutWinMixin:
                     mine.configure(state=str(main.cget("state")))
         except (tk.TclError, AttributeError):
             pass
+        self._ly_room()  # also after a warning or a note came or went
         gen = self._ly_gen
         later(self.root, LAYOUT_GO_MS, lambda: self._ly_go_follow(gen))
 
@@ -2494,6 +2534,7 @@ class LayoutWinMixin:
         else:
             self.f_ly_json.pack_forget()
         self._ly_place_go()
+        self._ly_room()
 
     def _ly_json_error(self, text: str):
         lbl = self.lbl_ly_json
@@ -2827,11 +2868,8 @@ class LayoutWinMixin:
             (LAYOUT_MIN_TIP, LAYOUT_UNMIN_TIP),
             getattr(self, "_ly_corner", None),
         )
-        if not self._ly_min and self.__dict__.get("_ly_free") is not None:
-            try:  # back from the header alone: the size the grip gave it, not the size of the content
-                win.geometry(f"{self._ly_free[0]}x{self._ly_free[1]}")
-            except tk.TclError:
-                pass
+        self._ly_geo = None  # back from the header alone: the size the grip gave it, not the size of the content
+        self._ly_room()
 
     def _ly_close(self):
         self._ly_end_edit(keep=True)

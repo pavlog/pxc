@@ -17,7 +17,10 @@ Behaviour: one active row shared by mouse and keyboard; a submenu opens 150 ms a
 on a click, Right or Return), level with its row, 2 px right of the parent (left of it when there is no room). A global grab
 sits on the newest popup of the chain, so a click outside closes the whole chain and does not reach the widget below.
 Every mouse event is resolved with screen coordinates (x_root / y_root) against all popups of the chain, so it does not matter
-which popup Tk delivers it to. A choice closes the chain first and runs its command afterwards (after_idle)."""
+which popup Tk delivers it to. A choice closes the chain first and runs its command afterwards (after_idle).
+
+A menu higher than the monitor (many checkpoints or saved prompts) is cut to it and scrolls: the mouse wheel, a thin
+bar at its right edge, the arrow keys, Home and End; it opens with the chosen entry in view."""
 
 from __future__ import annotations
 
@@ -32,6 +35,7 @@ from .gui_common import (
     MUTED,
     ON_ACCENT,
     PANEL,
+    bind_wheel,
     cancel_later,
     focus_back,
     focus_owner,
@@ -40,7 +44,10 @@ from .gui_common import (
     idle,
     later,
     tip_window,
+    wheel_up,
 )
+
+from .monitorarea import monitor_area
 
 BORDER = "#5c5c5c"
 SEP_COLOR = "#454545"
@@ -56,6 +63,9 @@ TIP_MS = 450  # the mouse (or the keyboard) rests this long on a row with a `tip
 KINDS = ("command", "cascade", "separator", "radiobutton", "checkbutton", "slider")
 SLIDER_W = 170  # px a menu with a slider row is at least wide (before the scale)
 SLIDER_KNOB = 5  # px radius of a slider's knob
+BAR_W = 8  # px of the scroll bar's strip in a menu higher than the monitor
+WHEEL_ROWS = 3  # rows one notch of the wheel scrolls
+BAR_COLOR = "#808080"  # as ThinScrollbar.THUMB
 _ids = itertools.count(1)
 
 
@@ -105,6 +115,11 @@ class PopMenu:
         self._geo: tuple | None = None
         self._rows: list[tuple[int, int]] = []  # (top, bottom) of every entry inside the canvas
         self._active: int | None = None
+        self._off = 0  # px scrolled down
+        self._over = 0  # px of the content that do not fit on the monitor (0: no scrolling)
+        self._sliding = None  # (menu, row) while a slider row is dragged, on the root menu
+        self._barring = None  # called with the screen y while a scroll bar is dragged, on the root menu
+        self._area = (0, 0, 0, 0)  # the monitor it opened on
         self._parent: PopMenu | None = None
         self._parent_row: int | None = None
         self._child: PopMenu | None = None
@@ -345,31 +360,110 @@ class PopMenu:
 
     def row_top(self, i) -> int:
         """Top of entry i inside the popup window (border and margin included)."""
-        return 1 + self._px(MARGIN) + self._rows[i][0]
+        return 1 + self._px(MARGIN) + self._rows[i][0] - self._off
 
     # ---- drawing ----------------------------------------------------------------------------------------------------
-    def _build(self):
+    def _build(self, x: int, y: int):
+        """The popup for a place near screen (x, y): its monitor limits the height."""
         px = self._px
         row_w, content_h = self._measure()
         m, mx = px(MARGIN), px(MARGIN_X)
+        self._area = self._monitor(x, y)
+        self._off, self._over = 0, max(0, content_h + 2 * m + 2 - (self._area[3] - self._area[1]))
+        view_h, strip = content_h + 2 * m - self._over, px(BAR_W) if self._over else 0
         self._row_w = row_w
         top = self._top = tk.Toplevel(self.master, **hostos.TOP_KW)
         top.wm_overrideredirect(True)
         top.configure(bg=PANEL, highlightthickness=1, highlightbackground=BORDER, highlightcolor=BORDER)
         cv = self._cv = tk.Canvas(
-            top, bg=PANEL, highlightthickness=0, bd=0, width=row_w + 2 * mx, height=content_h + 2 * m
+            top, bg=PANEL, highlightthickness=0, bd=0, width=row_w + 2 * mx + strip, height=view_h
         )
         cv.pack()
+        if self._over:
+            cv.configure(scrollregion=(0, 0, row_w + 2 * mx + strip, content_h + 2 * m), yscrollincrement=1)
+            bind_wheel(top, self._on_wheel)
         for i in range(len(self.entries)):
             self._draw_row(i)
         for w in (top, cv):
             w.bind("<Motion>", self._on_motion)
             w.bind("<Button-1>", self._on_press)
             w.bind("<B1-Motion>", self._on_drag)
-            w.bind("<ButtonRelease-1>", lambda ev: setattr(self._root_menu(), "_sliding", None))
+            w.bind("<ButtonRelease-1>", self._on_release)
             w.bind("<Key>", self._on_key)
         top.bind("<FocusOut>", lambda e: later(self.master, 200, self._lost_focus))
-        self._w, self._h = row_w + 2 * mx + 2, content_h + 2 * m + 2
+        self._w, self._h = row_w + 2 * mx + strip + 2, view_h + 2
+        chosen = (i for i, e in enumerate(self.entries) if e["type"] == "radiobutton" and self._checked(e))
+        self._see(next(chosen, 0), middle=True)
+
+    # ---- scrolling (only a menu higher than its monitor) ------------------------------------------------------------
+    def _monitor(self, x, y):
+        got = monitor_area(x, y, work=True)
+        if got is None and hostos.IS_MAC:
+            got = hostos.mac_work_area()
+        return got or self._screen()
+
+    def _scroll_to(self, off):
+        """The content scrolled down by `off` px (kept inside its range)."""
+        if not self._over or self._cv is None:
+            return
+        self._off = max(0, min(int(off), self._over))
+        view = self._h - 2
+        total = view + self._over
+        self._cv.yview_moveto(self._off / total)
+        self._cv.delete("bar")
+        high = max(self._px(24), view * view // total)
+        y0 = self._off + (view - high) * self._off // self._over
+        x1 = self._w - 2 - self._px(2)
+        self._cv.create_rectangle(
+            x1 - self._px(BAR_W - 4), y0, x1, y0 + high, fill=BAR_COLOR, outline=BAR_COLOR, tags=("bar",)
+        )
+
+    def _see(self, i, middle=False):
+        """Entry i comes into view (`middle`: to the middle of the popup, when it opens)."""
+        if not self._over or i is None:
+            return
+        view = self._h - 2 - 2 * self._px(MARGIN)
+        a, b = self._rows[i]
+        if middle:
+            self._scroll_to((a + b - view) // 2)
+        elif a < self._off:
+            self._scroll_to(a)
+        else:
+            self._scroll_to(max(self._off, b - view))
+
+    def _on_wheel(self, ev):
+        self._root_menu()._wheel(wheel_up(ev), ev.x_root, ev.y_root)
+        return "break"
+
+    def _wheel(self, up, xr, yr):
+        """The wheel turns the popup of the chain under the mouse, else the newest one."""
+        hit = self._hit(xr, yr)
+        (hit[0] if hit else self._chain[-1])._turn(up)
+        self._pointer(xr, yr)
+
+    def _turn(self, up):
+        if self._over:
+            self._close_child()
+            step = WHEEL_ROWS * (self._font.metrics("linespace") + 2 * self._px(PAD_Y))
+            self._scroll_to(self._off + (-step if up else step))
+
+    def _bar_press(self, xr, yr) -> bool:
+        """A press on the scroll bar: the drag starts here."""
+        if not self._on_bar(xr):
+            return False
+        self._close_child()
+        view, off = max(1, self._h - 2), self._off
+        self._root_menu()._barring = lambda y: self._scroll_to(off + (y - yr) * (view + self._over) // view)
+        return True
+
+    def _on_release(self, _ev=None):
+        self._root_menu()._let_go()
+
+    def _let_go(self):
+        self._sliding = self._barring = None
+
+    def _on_bar(self, xr) -> bool:
+        return bool(self._over) and self._geo is not None and xr >= self._geo[0] + self._w - 1 - self._px(BAR_W)
 
     def _row_colors(self, i):
         e = self.entries[i]
@@ -590,7 +684,7 @@ class PopMenu:
     def _place(self, x, y):
         l, t, r, b = self._screen()
         x = max(l, min(x, r - self._w))
-        y = max(t, min(y, b - self._h))
+        y = self._area[1] if self._over else max(t, min(y, b - self._h))
         self._geo = (x, y, self._w, self._h)
         self._top.wm_geometry(f"{self._w}x{self._h}+{x}+{y}")
 
@@ -609,7 +703,8 @@ class PopMenu:
         self._parent = self._parent_row = None
         if not self._chain:
             self._back = focus_owner(self.master, self.master.winfo_toplevel())
-        self._build()
+        near = anchor_w or above_w or below_w
+        self._build(*((x, y) if near is None else (near.winfo_rootx(), near.winfo_rooty())))
         if anchor_w is not None:
             ax, ay, aw = anchor_w.winfo_rootx(), anchor_w.winfo_rooty(), anchor_w.winfo_width()
             x, y = ax + aw + self._px(SUB_GAP), ay
@@ -680,9 +775,9 @@ class PopMenu:
         self._close_child()
         root = self._root_menu()
         sub._parent, sub._parent_row = self, i
-        sub._build()
+        sub._build(self._geo[0], self._geo[1])
         x = self._geo[0] + self._w + self._px(SUB_GAP)
-        y = self._geo[1] + self._rows[i][0]
+        y = self._geo[1] + self._rows[i][0] - self._off
         if x + sub._w > self._screen()[2]:
             x = self._geo[0] - sub._w - self._px(SUB_GAP)
         sub._place(x, y)
@@ -691,6 +786,13 @@ class PopMenu:
         root._show_top(sub)
         if keyboard:
             sub._set_active(sub._first_enabled())
+
+    def _gone(self):
+        """This submenu is closed: its window goes, and it belongs to no menu any more."""
+        self._destroy_top()
+        self._set_active(None, redraw=False)
+        self._parent = self._parent_row = None
+        self._fire("<Unmap>")
 
     def _close_child(self):
         sub = self._child
@@ -701,10 +803,7 @@ class PopMenu:
         root = self._root_menu()
         if sub in root._chain:
             root._chain.remove(sub)
-        sub._destroy_top()
-        sub._set_active(None, redraw=False)
-        sub._parent = sub._parent_row = None
-        sub._fire("<Unmap>")
+        sub._gone()
         if root._chain:
             root._show_top(root._chain[-1])
 
@@ -836,9 +935,12 @@ class PopMenu:
     def _first_enabled(self):
         return next((i for i in range(len(self.entries)) if self._selectable(i)), None)
 
-    def _set_active(self, i, redraw=True):
+    def _set_active(self, i, redraw=True, see=False):
+        """Row i is the active one; `see`: it is scrolled into view (the keyboard)."""
         if i is not None and not self._selectable(i):
             i = None
+        if see:
+            self._see(i)
         if i == self._active:
             return
         old, self._active = self._active, i
@@ -853,16 +955,23 @@ class PopMenu:
     def _hit(self, xr, yr):
         """(menu, row or None) of the topmost popup of the chain under the screen point, or None."""
         for m in reversed(self._root_menu()._chain):
-            if m._geo is None:
-                continue
-            x, y, w, h = m._geo
-            if x <= xr < x + w and y <= yr < y + h:
-                ry = yr - y - 1 - m._px(MARGIN)
-                for i, (a, b) in enumerate(m._rows):
-                    if a <= ry < b and m._px(MARGIN_X) + 1 <= xr - x < w - 1 - m._px(MARGIN_X):
-                        return m, i
-                return m, None
+            if m._inside(xr, yr):
+                return m, m._row_at(xr, yr)
         return None
+
+    def _inside(self, xr, yr) -> bool:
+        if self._geo is None:
+            return False
+        x, y, w, h = self._geo
+        return x <= xr < x + w and y <= yr < y + h
+
+    def _row_at(self, xr, yr) -> "int | None":
+        """The row at the screen point inside this popup; None on its margin or its scroll bar."""
+        x, y, w, _h = self._geo
+        if self._on_bar(xr) or not self._px(MARGIN_X) + 1 <= xr - x < w - 1 - self._px(MARGIN_X):
+            return None
+        ry = yr - y - 1 - self._px(MARGIN) + self._off
+        return next((i for i, (a, b) in enumerate(self._rows) if a <= ry < b), None)
 
     def _on_motion(self, ev):
         self._root_menu()._pointer(ev.x_root, ev.y_root)
@@ -871,7 +980,11 @@ class PopMenu:
         self._root_menu()._click(ev.x_root, ev.y_root)
 
     def _on_drag(self, ev):
-        """A drag that began on a slider row moves its knob; else like a plain move of the mouse."""
+        """A drag that began on a slider row moves its knob, one on the scroll bar scrolls; else like a plain move."""
+        held = self._root_menu()._barring
+        if held is not None:
+            held(ev.y_root)
+            return
         got = getattr(self._root_menu(), "_sliding", None)
         if got is not None:
             m, i = got
@@ -887,9 +1000,8 @@ class PopMenu:
         root = self._root_menu()
         hit = root._hit(xr, yr)
         if hit is None:
-            for m in root._chain:
-                if m._child is None:
-                    m._set_active(None)
+            if root._chain:  # the newest popup; the others keep the row their submenu belongs to
+                root._chain[-1]._set_active(None)
             return
         m, i = hit
         root._cancel_jobs()
@@ -925,6 +1037,8 @@ class PopMenu:
             root.unpost()
             return
         m, i = hit
+        if m._bar_press(xr, yr):
+            return
         if i is None or not m._selectable(i):
             return
         root._cancel_jobs()
@@ -943,22 +1057,26 @@ class PopMenu:
         root.unpost()
         idle(master, lambda: self.invoke(i))
 
+    def _step(self, step):
+        """The next row that can be chosen, up or down, round at the ends."""
+        n = len(self.entries)
+        k = self._active if self._active is not None else (-1 if step == 1 else 0)
+        for _ in range(n):
+            k = (k + step) % n
+            if self._selectable(k):
+                self._set_active(k, see=True)
+                break
+
     def _key(self, keysym):
         root = self._root_menu()
         m = root._chain[-1] if root._chain else self
         n = len(m.entries)
         cur = m._active
         if keysym in ("Down", "Up") and n:
-            step = 1 if keysym == "Down" else -1
-            k = cur if cur is not None else (-1 if step == 1 else 0)
-            for _ in range(n):
-                k = (k + step) % n
-                if m._selectable(k):
-                    m._set_active(k)
-                    break
+            m._step(1 if keysym == "Down" else -1)
         elif keysym in ("Home", "End") and n:
             order = range(n) if keysym == "Home" else range(n - 1, -1, -1)
-            m._set_active(next((k for k in order if m._selectable(k)), None))
+            m._set_active(next((k for k in order if m._selectable(k)), None), see=True)
         elif keysym in ("Left", "Right") and cur is not None and m.entries[cur]["type"] == "slider":
             e = m.entries[cur]
             step = float(e["resolution"]) or 1.0

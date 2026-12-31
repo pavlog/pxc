@@ -101,6 +101,17 @@ def lora_words_insert(text: str, words, siblings=()) -> str:
     return text
 
 
+def lora_named(names, typed: str) -> str:
+    """The LoRA whose whole name was typed, with or without its folder and ending (any case); "" when there is none."""
+    want = typed.strip().casefold()
+    for n in names:
+        whole = n.casefold()
+        base = re.split(r"[\\/]", whole)[-1]
+        if want and want in (whole, base, base.rsplit(".", 1)[0]):
+            return n
+    return ""
+
+
 def lora_sorted(names, typed: str = "") -> list:
     """The LoRA list for a drop-down, filtered by what was typed (all words, any case), in alphabetical order."""
     words = typed.lower().split()
@@ -242,12 +253,12 @@ class LoraMixin:
         self._lora_show(rec, rec["name"].get())
 
     def _lora_take_first(self, rec: dict):
-        """Enter in the name field takes the first LoRA of the list (user 9.12.)."""
+        """Enter in the name field takes the LoRA typed in full, else the first one of the list (user 9.12.)."""
         names = self._lora_choices(rec["name"].get())
         if names:
             rec["typed"] = False
             rec["auto_add"] = True
-            rec["name"].set(names[0])
+            rec["name"].set(lora_named(names, rec["name"].get()) or names[0])
             self._lora_search_ready(rec)
         self._lora_hide(rec)
         return "break"

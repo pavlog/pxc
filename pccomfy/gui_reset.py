@@ -82,6 +82,7 @@ class ResetMixin:  # pylint: disable=too-few-public-methods
         specs = [
             (("start_denoise",), "Denoise", [g("w_i2i"), g("lbl_i2i_val"), g("lbl_i2i")]),
             (("vary",), "Variation intensity", list(getattr(self, "rb_vary", {}).values()) + [g("lbl_vary")]),
+            (("own_layer",), "Keep object on its own layer", [g("cb_own_layer")]),
             (("scale",), "Upscale factor", list(getattr(self, "rb_scale", {}).values()) + [g("lbl_fac")]),
             (
                 ("creativity",),

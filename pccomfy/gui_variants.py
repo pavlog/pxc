@@ -31,7 +31,7 @@ from PIL import ImageTk
 from . import colorprofile
 from .gui_theme import SMALL_ICON_PX
 
-CHOICE_MODES = ("inpaint", "remove")  # the functions whose variants wait for this window
+CHOICE_MODES = ("inpaint", "remove", "harmonize")  # the functions whose variants wait for this window
 CHOICE_TITLE = "Choose a variant"
 CHOICE_HINT = "Click a picture to see it in PhotoCraft, click it again to hide it."  # the buttons explain themselves
 CHOICE_APPLY_TIP = "Keeps the variant you see in PhotoCraft as a layer (Enter); the others are deleted."
@@ -54,7 +54,7 @@ CHOICE_HIDDEN = "No variant is shown: your picture is as it was before the run."
 CHOICE_HIDING = "Hiding variant {k}…"
 CHOICE_KEY = "fill_variants"  # setting: "layers" = all variants at once as layers; not set = this window (user 7.12.)
 CHOICE_LABELS = {"window": "Choose in a window", "layers": "Add all as layers"}
-CHOICE_HEAD = "Fill & Remove"
+CHOICE_HEAD = "Fill, Remove & Harmonize"
 CHOICE_ROW = "Several variants"
 CHOICE_TIP = (
     "Choose in a window: you see the variants beside PxC and keep one. "
@@ -65,7 +65,8 @@ CHOICE_START_KEY = "fill_variants_start"  # setting: your own number instead of 
 CHOICE_START_MAX = 3  # Fill and Remove make at most this many: more get too small in the window (user 7.12.)
 CHOICE_START_ROW = "Variants at start"
 CHOICE_START_TIP = (
-    "How many variants Fill and Remove start with when you switch to them. The other functions go back to ×1."
+    "How many variants Fill, Remove and Harmonize start with when you switch to them. "
+    "The other functions go back to ×1."
 )
 CHOICE_THUMB = 140  # the longer side of a picture at the start, at 100 % (user 10.12.: was 200)
 CHOICE_THUMB_MIN = 60  # ... at least, when many variants must fit the screen's height
