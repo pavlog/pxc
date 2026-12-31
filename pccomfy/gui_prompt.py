@@ -9,7 +9,44 @@ from .popmenu import PopMenu
 from .gui_theme import base_style
 from .stylegrid import StyleGrid
 from .refslots import BBOX_TIP, MULTI_MODE, SCRIBBLE_MODE, TAB_MODE, retag
-from .gui_common import *  # noqa: F401,F403
+from .gui_common import (
+    ACCENT,
+    BG,
+    ENHANCE_FIXED_TIP,
+    EXPAND_HINT,
+    FG,
+    FILL_EDIT_WRITER_TIP,
+    FILL_K_OFF_TIP,
+    GO_WIDTH_CH,
+    LLM_TIP,
+    MODE_LABELS,
+    MUTED,
+    NEG_LINES,
+    OLD_MODE_LABELS,
+    PANEL,
+    PROMPT_LINES,
+    SEED_DIGITS,
+    SET_STYLE_MODES,
+    STYLE_KEY,
+    WINDOW_BORDER,
+    Cancelled,
+    Tooltip,
+    bold_ipadx,
+    cfgmod,
+    focus_frame,
+    focus_on_click,
+    font,
+    idle,
+    load_template,
+    models,
+    resolve,
+    stay_above,
+    tip_label,
+    tk,
+    ttk,
+    word_left,
+    word_right,
+)
 from .gui_common import __all__ as _ALL  # noqa: F401
 
 REFINE_DEFAULT_TIP = "Refine Image with the default prompt: same size, as a new layer."
@@ -435,10 +472,10 @@ class PromptMixin:
         """A function whose prompt writer always runs (no Enhance tick): Sketch and Scribble (user 25.11.) and a mode with
         `writer_always` (Ideogram Text to image, user 1.12.: it reads only JSON)."""
         mode = self.v_mode.get()
-        if mode in ("sketch", "scribble"):
-            return True
         m = self._model()
         spec = m.modes.get(mode) if m else None
+        if mode in ("sketch", "scribble"):
+            return not getattr(spec, "writer_tick", False)
         return bool(spec is not None and getattr(spec, "writer_always", False))
 
     def _enhance_fixed(self) -> bool:
@@ -610,7 +647,7 @@ class PromptMixin:
                     command=self._on_factor,
                     style="Small.Toolbutton",
                 )
-                rb.pack(side="left", padx=(0 if not self.rb_refine else 4, 0))
+                rb.pack(side="left", padx=(0 if not self.rb_refine else 4, 0), ipadx=bold_ipadx(label))
                 Tooltip(rb, tip)
                 self.rb_refine[label] = rb
         self._sync_fac()
@@ -701,6 +738,7 @@ class PromptMixin:
         t.bind("<FocusIn>", lambda e: self._prompt_placeholder(focused=True), add="+")
         for ev in ("<FocusOut>", "<KeyRelease>"):
             t.bind(ev, lambda e: self._prompt_placeholder(), add="+")
+        t.bind("<KeyRelease>", lambda e: self._smart_prompt_seen(), add="+")
         self._prompt_placeholder_poll()
 
     def _prompt_placeholder_wrap(self):
@@ -719,9 +757,14 @@ class PromptMixin:
         from .gui_common import PANEL
 
         t = self.t_prompt
-        word = (
-            models.SKETCH_PLACEHOLDER if self.v_mode.get() == "sketch" else "Prompt"
-        )  # Sketch to image: plan B, 10.11.
+        status = getattr(self, "v_status", None)  # not there yet while the window is built
+        if status is not None and models.REMOVE_NEED_NAME in str(status.get()) and not self._remove_needs_name():
+            self._status("")  # a name was typed, or another function or model needs none
+        word = {
+            "sketch": models.SKETCH_PLACEHOLDER,
+            "background": models.BACKGROUND_PLACEHOLDER,
+            "vary": models.VARY_PLACEHOLDER,
+        }.get(self.v_mode.get(), "Prompt")
         if self.v_mode.get() == "layout":  # the prompt is written in the Layout window (user 1.12.)
             from .gui_layout import LAYOUT_PROMPT_PLACEHOLDER
 
@@ -776,6 +819,7 @@ class PromptMixin:
     def _prompt_placeholder_poll(self):
         """Text set by the program (a style, Describe, history, a new function) does not fire a key event: look again now and then."""
         self._prompt_placeholder()
+        self._smart_prompt_seen()
         self._fill_ref_go()
         try:
             self.root.after(300, self._prompt_placeholder_poll)
@@ -1192,10 +1236,17 @@ class PromptMixin:
         self._cp_ask(title, f"“{name.strip()}” exists. Replace it?", "Replace", replace, over=dlg)
         return False
 
+    def ask_first(self, title: str, text: str, ok: str, on_ok):
+        """The question before something is reset, deleted or downloaded: PxC's own window, never a system box. It
+        lies on the settings window when that is open, else beside PxC, in front of the other small windows. `on_ok`
+        runs after `ok`; Cancel, Escape and ✕ do nothing. Does not wait for the answer."""
+        self._cp_ask(title, text, ok, on_ok, over=self._settings_win)
+
     def _cp_ask(self, title: str, text: str, ok: str, on_ok, over=None):
         """A small PxC window instead of a Windows box (user 16.12.): `ok` is blue and takes Enter, Cancel. `over`: the
         dialog it belongs to and lies on; without it, beside the plugin window."""
-        attr = "_cp_del_win" if over is None else "_cp_repl_win"  # only the first is sorted with the small windows
+        # all but _cp_repl_win are sorted with the small windows
+        attr = "_cp_del_win" if over is None else "_ask_win" if over is self._settings_win else "_cp_repl_win"
         old = getattr(self, attr, None)
         if self._alive(old):
             old.destroy()
@@ -1212,8 +1263,15 @@ class PromptMixin:
             return "break"
 
         win, body = self._small_window(title, close, at="beside", keys=False)
+        focus_frame(win)
         setattr(self, attr, win)
-        ttk.Label(body, text=text, style="SetText.TLabel", justify="left", wraplength=self._px(300)).pack(anchor="w")
+        ttk.Label(
+            body,
+            text=text,
+            style="SetText.TLabel",
+            justify="left",
+            wraplength=self._px(380 if attr == "_ask_win" else 300),
+        ).pack(anchor="w")
         row = self._button_row(body)
         win.b_ok = ttk.Button(row, text=ok, style="SetAccent.TButton", command=go)
         win.b_ok.pack(side="left")
@@ -1225,7 +1283,8 @@ class PromptMixin:
             self._place_beside(win)
         else:
             try:
-                stay_above(win, over)
+                if attr == "_cp_repl_win":
+                    stay_above(win, over)
                 win.update_idletasks()
                 x = over.winfo_rootx() + max(0, (over.winfo_width() - win.winfo_reqwidth()) // 2)
                 y = over.winfo_rooty() + max(0, (over.winfo_height() - win.winfo_reqheight()) // 2)
@@ -1277,7 +1336,7 @@ class PromptMixin:
         win = tk.Toplevel(self.root, **hostos.TOP_KW)
         win.withdraw()  # placed first, then shown: a shown window without a title bar ignored the move (window test F)
         win.title(title)
-        win.wm_overrideredirect(True)
+        hostos.frameless(win, mac=False)  # macOS keeps overrideredirect here
         win.configure(
             bg=BG, highlightthickness=1, highlightbackground=WINDOW_BORDER, highlightcolor=WINDOW_BORDER
         )  # no black frame while active (G56)
@@ -1340,6 +1399,7 @@ class PromptMixin:
         win.protocol("WM_DELETE_WINDOW", close)
         win.bind("<Escape>", lambda ev: close())
         focus_on_click(win)  # Escape works after a click into another window and back (user 25.11.)
+        focus_frame(win)
         if t is None:
             win.bind("<Return>", ok)
         self._cp_win = win

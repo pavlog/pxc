@@ -5,11 +5,23 @@ and the steps (B1), or "Update now" (git pull) in a clone of the public repo (B3
 
 from __future__ import annotations
 
-import tkinter.font as tkfont
 import webbrowser
 
-from . import hostos, spacing, update
-from .gui_common import *  # noqa: F401,F403
+from . import exactfont, hostos, spacing, update
+from .gui_common import (
+    ACCENT,
+    BG,
+    ON_ACCENT,
+    Tooltip,
+    cfgmod,
+    font,
+    later,
+    os,
+    threading,
+    time,
+    tk,
+    ttk,
+)
 
 CHECK_TEXT = "Check for updates"
 CHECK_TIP = (
@@ -198,7 +210,7 @@ class UpdateMixin:
     def _update_bang(self, parent) -> tk.Canvas:
         """The blue circle with a white "!" left of "Update X available" (user 20.11.), as high as that heading."""
         try:
-            d = tkfont.Font(root=parent, font=font(10, bold=True)).metrics("linespace")
+            d = exactfont.make(font(10, bold=True), parent).metrics("linespace")
         except (tk.TclError, AttributeError):
             d = 16
         cv = tk.Canvas(parent, width=d, height=d, bg=BG, highlightthickness=0, bd=0)
@@ -227,7 +239,7 @@ class UpdateMixin:
             box, text="Check now", style="SetSmall.TButton", command=self._update_check
         )
         b.pack(side="left", padx=(8, 0))
-        Tooltip(b, "Asks GitHub now whether a newer PxC is out.")
+        Tooltip(b, "Asks GitHub now whether a newer PxC version is available.")
         # the answer of Check now right of the button (Checking…, "is the latest version", an error in red; user 29.11.)
         self.lbl_update_status = ttk.Label(
             box, text="", style="SetMuted.TLabel", wraplength=self._px(240), justify="left"

@@ -139,7 +139,7 @@ class ColorPicker:
         self.sw_old = tk.Label(sw, bg=self.old, width=3, bd=0, cursor="hand2")
         self.sw_old.pack(side="left")
         self.sw_old.bind("<Button-1>", lambda e: self.set_color(self.old))
-        Tooltip(self.sw_old, "The colour before: click to go back to it.")
+        Tooltip(self.sw_old, "Previous colour: click to return to it.")
         self.sw_new = tk.Label(sw, bg=self.old, width=3, bd=0)
         self.sw_new.pack(side="left")
         ttk.Label(row, text="Hex").pack(side="left", padx=(px(12), px(6)))

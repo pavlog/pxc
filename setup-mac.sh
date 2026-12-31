@@ -118,7 +118,7 @@ main() {
         echo "Would make PxC.command and pxc.sh executable."
     else
         chmod +x "$here/PxC.command" "$here/pxc.sh" 2>/dev/null
-        echo "Done. Double-click PxC.command in Finder (the first time: right-click, Open, if macOS asks)."
+        echo "Done. Double-click PxC.command in Finder. If macOS blocks it the first time: System Settings > Privacy & Security > Open Anyway (macOS 14 and older: right-click, Open)."
     fi
     echo
     if [ "$check" = 1 ]; then
@@ -126,7 +126,7 @@ main() {
         return 0
     fi
     echo "ComfyUI may run on this Mac or on another computer: set its address in PxC under Other settings > ComfyUI address."
-    echo "One ComfyUI custom node pack: ComfyUI-KJNodes. Its Color Match node is used by Upscale with Flux 3, by the tiles of Upscale with Flux 2 (always on) and Fibo. Without it Flux 2 is locked and the other Upscale runs cannot start."
+    echo "PxC needs one ComfyUI custom node pack: ComfyUI-KJNodes."
     echo "Install it from the ComfyUI Manager or from https://github.com/kijai/ComfyUI-KJNodes . If you have it already, do nothing."
     echo
     echo "Setup done. Start $APP_NAME with PxC.command (double-click) or ./PxC.command in the Terminal."

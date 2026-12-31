@@ -40,10 +40,7 @@ class PickGrowMixin:  # pylint: disable=too-few-public-methods  # a mixin: its m
     def _pk_mask(self, key: str, view: bool = False):
         """The tab's mask with the applied grow: SAM 3's clicks, or the background remover's soft mask (`view`: at the
         size of the window's picture). None while there is none."""
-        if key == "sam3":
-            base = self._pk_state.combined() if self._pk_state is not None else None
-        else:
-            base = (self._pk_soft_view if view else self._pk_soft).get(key)
+        base = self._pk_base(key, view)
         if base is None or not self._pk_grow_px:
             return base
         px = self._pk_grow_px
@@ -51,10 +48,22 @@ class PickGrowMixin:  # pylint: disable=too-few-public-methods  # a mixin: its m
             px = round(px * base.width / self._pk_image.width)  # px of the window's picture, at the mask's own size
         return grow_cached(self._pk_grow_cache["view" if view else "full"], base, px)
 
+    def _pk_base(self, key: str, view: bool = False):
+        """The tab's mask without the grow."""
+        if key == "sam3":
+            return self._pk_state.combined() if self._pk_state is not None else None
+        return (self._pk_soft_view if view else self._pk_soft).get(key)
+
+    def _pk_shrunk(self) -> bool:
+        """True when something is selected but Grow took all of it away."""
+        base, mask = self._pk_base(self._pk_tab), self._pk_mask(self._pk_tab)
+        return base is not None and base.getbbox() is not None and (mask is None or mask.getbbox() is None)
+
     def _pick_grow_state(self):
-        """The grow field is grey while nothing is selected, or while the window works."""
+        """The grow field is grey while nothing is selected or the window works. The mask without the grow counts:
+        a selection shrunk to nothing must stay editable, or the number could not be taken back."""
         try:
-            mask = self._pk_mask(self._pk_tab) if self._pk_tab else None
+            mask = self._pk_base(self._pk_tab) if self._pk_tab else None
             ready = mask is not None and mask.getbbox() is not None and not (self._pk_busy or self._pk_using)
             st = "normal" if ready else "disabled"
             self.sp_pk_grow.configure(state=st)
@@ -74,3 +83,4 @@ class PickGrowMixin:  # pylint: disable=too-few-public-methods  # a mixin: its m
         self.v_pk_grow.set(str(px))
         self._pk_grow_px = px
         self._pick_draw()
+        self._pick_tab_text()

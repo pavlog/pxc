@@ -52,9 +52,10 @@ from typing import Callable
 
 from PIL import Image, ImageOps
 
-from . import config, imaging, savefile, workflows
+from . import colorprofile, config, imaging, savefile, vary, workflows
 from .enums import BatchState, JobStatus
 from .comfy import Cancelled, ComfyError
+from .safefile import atomic_write_json
 
 # ---------- statuses, constants, settings ----------
 
@@ -79,9 +80,16 @@ QUEUE_MODES = ("refine", "upscale", "edit", "txt2img")  # the run modes a Genera
 NO_PICTURE_MODES = ("txt2img",)  # a queued Generate that takes only the canvas size, no picture (nothing stored)
 
 
+BACKGROUND_LOST = "PxC was closed during Replace Background. Run it again."
+
+
 def window_fn(req) -> str:
     """The function of the window a queued request comes from, as far as Generate's queue rule needs it (choice D: only
     behind the same function): Layout to Image runs as Text to image but is a function of its own (2.12.)."""
+    if getattr(getattr(req, "vary", None), "on", False):
+        return "vary"
+    if getattr(getattr(req, "background", None), "on", False):
+        return "background"
     layout = getattr(req, "box_layout", None)
     return "layout" if isinstance(layout, dict) and layout.get("boxes") else str(getattr(req, "mode", "") or "")
 
@@ -133,35 +141,6 @@ def queue_dir() -> Path:
     return config.CONFIG_DIR / "queue"
 
 
-def atomic_write_json(path: Path, data) -> None:
-    """Write JSON through a temporary file in the same folder and os.replace: a crash leaves the old file or the new one,
-    never half a file."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=1, ensure_ascii=False)
-            f.flush()
-            try:
-                os.fsync(f.fileno())
-            except OSError:
-                pass
-        for attempt in range(5):  # Windows: a reader holding the file for a moment makes os.replace fail briefly
-            try:
-                os.replace(tmp, path)
-                break
-            except PermissionError:
-                if attempt == 4:
-                    raise
-                time.sleep(0.05 * (attempt + 1))
-    finally:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
-
-
 def is_transient(exc: BaseException) -> bool:
     """A network or server error worth sending the job again (automatically at most MAX_AUTO_RETRIES times): no
     connection, connection reset, timeout, HTTP 5xx. A graph or validation error (ComfyUI refused the job, a node failed)
@@ -211,6 +190,7 @@ def copy_request(req):
         bbox=False,
         scribble=False,
         fill=dataclasses.replace(req.fill, box=False),
+        vary=dataclasses.replace(req.vary),
         scribble_object=False,
         stages_off=list(req.stages_off),
         stage_strengths=dict(req.stage_strengths),
@@ -231,6 +211,8 @@ def result_megapixels(mode: str, size, req) -> float:
         if float(getattr(req, "gen_mp", 0) or 0) > 0:
             return float(req.gen_mp)
         cap = float(getattr(req, "native_mp", 0) or 0)
+        if req.vary.on:
+            mp = max(mp, vary.MIN_MP)
         return min(mp, cap) if cap > 0 else mp
     if mode == "edit":
         if float(getattr(req, "gen_mp", 0) or 0) > 0:
@@ -343,6 +325,14 @@ class Batch:
     def from_dict(cls, d: dict) -> "Batch":
         names = {f.name for f in dataclasses.fields(cls)}
         return cls(**{k: v for k, v in d.items() if k in names})
+
+
+@dataclass
+class JobWatch:
+    """The watcher of one job at ComfyUI: its end, and the seconds the job only waited behind others' jobs."""
+
+    stop: threading.Event = field(default_factory=threading.Event)
+    pending: float = 0.0
 
 
 @dataclass
@@ -516,6 +506,7 @@ class QueueRunner:
         self.store = (store or JobStore()).load()
         self.timings = timings or ImageTimings(Path(bridge.exchange) / "image-timings.json")
         self.owner = owner or owner_name()
+        self._loaded = tuple(self.store.batches)  # the batches of the last session (_recover)
         self._lock = threading.RLock()
         self._thread: threading.Thread | None = None
         self._tasks: deque = deque()  # prepare / recover steps, run in the runner thread before any job
@@ -1176,6 +1167,7 @@ class QueueRunner:
                     with Image.open(f) as im:
                         im = ImageOps.exif_transpose(im)
                         im.load()
+                        im = colorprofile.eight_bit(im)
                         pic = im.convert("RGBA" if ("A" in im.getbands() or "transparency" in im.info) else "RGB")
                     items.append(
                         ({"kind": SOURCE_FOLDER, "path": str(f), "name": f.name, "size": list(pic.size)}, pic, "")
@@ -1358,12 +1350,20 @@ class QueueRunner:
                     )
                 ]
             name = next((str(d.get("name") or "") for d in sess.get("documents") or [] if d.get("index") == idx), "")
+            if self.bridge.refusal(req):
+                size = [0, 0]
+                return [
+                    ({"kind": SOURCE_ACTIVE, "name": name, "index": idx, "size": size}, None, self.bridge.refusal(req))
+                ]
             if not needs_picture(mode, req):
                 info = pc.document()
                 size = [int(info.get("width") or 0), int(info.get("height") or 0)]
                 if not all(size):
                     raise RuntimeError("PhotoCraft did not tell the size of the document.")
-                return [({"kind": SOURCE_ACTIVE, "name": name, "index": idx, "size": size}, None, "")]
+                # the document's profile waits with the job, in a white picture: a file, so it is there after a restart
+                icc = self.bridge.document_profile(idx)
+                pic = colorprofile.tagged(Image.new("RGB", tuple(size), "white"), icc) if icc else None
+                return [({"kind": SOURCE_ACTIVE, "name": name, "index": idx, "size": size}, pic, "")]
             tag = uuid.uuid4().hex[:8]
             pic, _ = self.bridge._export(idx, tag, need_mask=False)
             pic.load()
@@ -1396,6 +1396,16 @@ class QueueRunner:
                 try:
                     pc.activate(idx)
                     info = pc.document()
+                    if self.bridge.refusal(self._requests.get(b.id)):
+                        size = [0, 0]
+                        items.append(
+                            (
+                                {"kind": SOURCE_OPEN, "name": name, "index": idx, "size": size},
+                                None,
+                                self.bridge.refusal(self._requests.get(b.id)),
+                            )
+                        )
+                        continue
                     size = [
                         int(info.get("width") or d.get("width") or 0),
                         int(info.get("height") or d.get("height") or 0),
@@ -1448,10 +1458,11 @@ class QueueRunner:
         comfy = self.bridge.comfy
         # seconds: the job at ComfyUI (from queued to fetched), the part it only waited behind others' jobs, the text-model
         # phase (timings.json has that one): what is left is the image phase (image-timings.json)
-        marks = {"prompt": 0.0, "pending": 0.0, "queued": 0.0, "fetched": 0.0}
-        watch_stop = threading.Event()
+        marks = {"prompt": 0.0, "queued": 0.0, "fetched": 0.0}
+        watch = JobWatch()
 
         def on_queued(pid, graph):
+            nonlocal watch
             out_node = next(
                 (
                     k
@@ -1461,12 +1472,15 @@ class QueueRunner:
                 "",
             )
             marks["queued"] = time.monotonic()
+            # Vary and Replace Background send a small job first: only the newest one is watched and timed
+            watch.stop.set()
+            watch = JobWatch()
             with self._lock:
                 job.prompt_id, job.out_node = str(pid), str(out_node)
                 self.store.save()
                 self._emit("queue-job", job.to_dict())
             threading.Thread(
-                target=self._watch, args=(job, str(pid), watch_stop, marks), daemon=True, name="pcc-batch-watch"
+                target=self._watch, args=(job, str(pid), watch), daemon=True, name="pcc-batch-watch"
             ).start()
 
         def progress(f, msg, phase="", phase_fraction=-1.0, elapsed=0.0, **kw):
@@ -1482,6 +1496,7 @@ class QueueRunner:
                     req.params.seed = int(job.seed)
                 if job.run_no:
                     req.run_no, req.group_name = job.run_no, job.group or req.group_name
+            req.vary.doc = str(job.source.get("name") or "")
             req, p, tag = self.bridge.begin(req)
             job.seed = p.seed
             # a queued Generate counts as Generate in every queue window, a batch as "Batch"
@@ -1489,13 +1504,13 @@ class QueueRunner:
                 out = self.bridge.process_image(req, p, pic, tag=tag, progress=progress)
             job.written = str(getattr(self.bridge, "last_vgl", "") or "")
             marks["fetched"] = time.monotonic()
-            watch_stop.set()
+            watch.stop.set()
             with self._lock:
                 cancelled = self._cancel_running
             if cancelled:
                 raise Cancelled()
             placed, paths, shown = self._deliver(job, b, req, p, out, tag, progress, pic.size)
-            secs = (marks["fetched"] - marks["queued"] - marks["pending"] - marks["prompt"]) if marks["queued"] else 0.0
+            secs = (marks["fetched"] - marks["queued"] - watch.pending - marks["prompt"]) if marks["queued"] else 0.0
             if secs > 0 and job.mp > 0:
                 self.timings.record(job.workflow, job.mp, secs)
             with self._lock:
@@ -1504,12 +1519,12 @@ class QueueRunner:
                 self._refresh_etas(job.workflow)
                 self._after_job(job, shown)
         except Cancelled:
-            watch_stop.set()
+            watch.stop.set()
             with self._lock:
                 self._set(job, status=CANCELLED, finished=time.time())
                 self._after_job(job, None)
         except Exception as e:
-            watch_stop.set()
+            watch.stop.set()
             with self._lock:
                 cancelled = self._cancel_running
             if cancelled:
@@ -1520,7 +1535,7 @@ class QueueRunner:
                 msg = str(e) or type(e).__name__
                 self._fail(job, msg, transient=is_transient(e), oom=is_oom(msg))
         finally:
-            watch_stop.set()
+            watch.stop.set()
             try:
                 self.bridge._cleanup()
             except Exception:
@@ -1586,13 +1601,19 @@ class QueueRunner:
 
     def _fail(self, job: Job, message: str, transient: bool, oom: bool = False) -> None:
         with self._lock:
-            if (transient or oom) and job.auto_retries < MAX_AUTO_RETRIES:
-                pid = job.prompt_id
-                if pid:  # the job may still sit at ComfyUI: take exactly this one out before it is sent again
-                    try:
-                        self.bridge.comfy.interrupt(pid)
-                    except Exception:
-                        pass
+            again = (transient or oom) and job.auto_retries < MAX_AUTO_RETRIES
+            pid = job.prompt_id
+        if again and pid:  # the job may still sit at ComfyUI: take exactly this one out before it is sent again
+            try:  # outside the lock: a ComfyUI that hangs must not freeze the window
+                self.bridge.comfy.interrupt(pid)
+            except Exception:
+                pass
+        with self._lock:
+            if again and self._cancel_running:  # cancelled meanwhile
+                self._set(job, status=CANCELLED, finished=time.time())
+                self._after_job(job, None)
+                return
+            if again:
                 self._set(
                     job,
                     status=WAITING,
@@ -1639,19 +1660,21 @@ class QueueRunner:
             if j.workflow == workflow and j.status in (WAITING, PAUSED):
                 j.eta = self.timings.estimate(workflow, j.mp)
 
-    def _watch(self, job: Job, pid: str, stop: threading.Event, marks: dict) -> None:
+    def _watch(self, job: Job, pid: str, watch: JobWatch) -> None:
         """While our job is at ComfyUI: GET /queue about every QUEUE_POLL_S, "batch-ahead" when the number of other
         clients' jobs before ours changes; the time our job only waited there is kept out of the image timing."""
         last = None
         t = time.monotonic()
-        while not stop.wait(QUEUE_POLL_S if last is not None else 0.2):
+        while not watch.stop.wait(QUEUE_POLL_S if last is not None else 0.2):
             try:
                 entries = self.bridge.comfy.queue_entries()
             except Exception:
                 continue
+            if watch.stop.is_set():  # ended while the answer was on its way: the next watcher speaks now
+                return
             now = time.monotonic()
             if any(e["prompt_id"] == pid and not e["running"] for e in entries):
-                marks["pending"] += now - t
+                watch.pending += now - t
             t = now
             ahead = self.bridge.comfy.jobs_ahead(pid, entries)
             if ahead != last:
@@ -1678,7 +1701,11 @@ class QueueRunner:
     ) -> tuple[str, list, Image.Image]:
         """Returns (placed, file paths, the picture as the file gets it)."""
         im = out.results[0][1][0]
-        shown = self._file_image(req, im, src_size)
+        if req.background.on:
+            shown = self.bridge.background_picture(out.job, im)
+        else:
+            shown = self._file_image(req, im, src_size)
+        shown = colorprofile.tagged(shown, out.job.profile)
         settings = self._settings.get(job.batch_id)
         paths = []
         if job.source.get("kind") == SOURCE_FOLDER:
@@ -1733,7 +1760,8 @@ class QueueRunner:
         when it is still open with the same name and size (one history snapshot per document and batch first), else the
         result is saved as a file and opened as a new document. Returns (placed, path of the file written or "")."""
         with self._pc_lock:  # not while a snapshot of a batch just sent walks through the documents
-            return self._place_locked(job, req, p, out, tag, progress, shown, settings)
+            with self.bridge.patient_placing(progress):  # an open dialog in PhotoCraft: wait, never lose the result
+                return self._place_locked(job, req, p, out, tag, progress, shown, settings)
 
     def _place_locked(self, job: Job, req, p, out, tag, progress, shown, settings) -> tuple[str, str]:
         name, index, size = job.source.get("name", ""), job.source.get("index"), job.source.get("size") or [0, 0]
@@ -1768,7 +1796,7 @@ class QueueRunner:
                     self.bridge._placing_plan = False
                 layers = list(res.get("layers") or [])
                 top = res.get("group") or (layers[0] if layers else None)
-                if top is not None:
+                if top is not None and not res.get("joined"):  # joined: Undo of the group's first picture hides it all
                     ev = {
                         "job": job.id,
                         "batch": job.batch_id,
@@ -1805,20 +1833,29 @@ class QueueRunner:
 
     def _recover(self) -> None:
         with self._lock:
-            jobs = list(self.store.jobs)
+            jobs, old = list(self.store.jobs), set(self._loaded)  # not the clicks that came since the start
             rescue = [j for j in jobs if j.status == RUNNING]
             for j in jobs:
-                if j.status in (WAITING, PAUSED):
+                if j.batch_id in old and j.status in (WAITING, PAUSED):
                     j.status, j.finished, j.error = CANCELLED, time.time(), "Discarded after a restart."
                     self.store.drop_input(j)
                     self._emit("queue-job", j.to_dict())
             self.store.save()
         for j in rescue:
+            with self._lock:
+                self._current, self._cancel_running = j, False  # so that Stop and the X reach it
+                getattr(self.bridge, "_cancel").clear()
             try:
                 self._rescue(j)
+            except Cancelled:
+                with self._lock:
+                    self._set(j, status=CANCELLED, finished=time.time())
             except Exception as e:
                 with self._lock:
                     self._set(j, status=ERROR, finished=time.time(), error=f"Result could not be picked up: {e}")
+            finally:
+                with self._lock:
+                    self._current = None
         with self._lock:
             for j in self.store.jobs:
                 if j.status in FINISHED:
@@ -1829,7 +1866,7 @@ class QueueRunner:
                 except OSError:
                     pass
             for b in list(self.store.batches.values()):
-                if b.state in (B_PREPARING, B_RUNNING, B_CONFIRM):
+                if b.id in old and b.state in (B_PREPARING, B_RUNNING, B_CONFIRM):
                     b.state = (
                         B_DONE if any(j.status == DONE for j in self.store.jobs if j.batch_id == b.id) else B_CANCELLED
                     )
@@ -1840,13 +1877,20 @@ class QueueRunner:
     def _rescue(self, job: Job) -> None:
         """One job that was at ComfyUI when the plugin ended."""
         comfy = self.bridge.comfy
+        batch = self.store.batches.get(job.batch_id)
+        if (
+            batch is not None and batch.fn == "background"
+        ):  # two steps, and ComfyUI's picture is only a part of the result: never half of it
+            with self._lock:
+                self._set(job, status=ERROR, finished=time.time(), error=BACKGROUND_LOST)
+            return
         if not job.prompt_id:
             with self._lock:
                 self._set(job, status=ERROR, finished=time.time(), error="Stopped before it reached ComfyUI (restart).")
             return
         entries = comfy.queue_entries()
         if any(e["prompt_id"] == job.prompt_id for e in entries):
-            hist = comfy.wait(job.prompt_id)  # still there: wait for it
+            hist = comfy.wait(job.prompt_id, cancelled=lambda: self._cancel_running)  # still there: wait for it
         else:
             hist = comfy.history(job.prompt_id)
         if not hist:
@@ -1863,11 +1907,13 @@ class QueueRunner:
             raise ComfyError("ComfyUI reported an error for this job.")
         im = comfy.output_images(hist, job.out_node or None)[0]
         im = imaging.edit_result(im) if job.mode == "edit" else im.convert("RGB")
-        src = None
+        src = icc = None
         if job.input_png and Path(job.input_png).exists():
             with Image.open(job.input_png) as f:
                 f.load()
+                icc = colorprofile.of(f)
                 src = imaging.to_rgb(f.copy())
+        im = colorprofile.to_document(im, icc)
         if src is not None and job.mode in ("upscale", "refine", "edit") and job.detail < 0.999:
             im = Image.blend(src.resize(im.size, Image.Resampling.LANCZOS), im.convert("RGB"), max(0.0, job.detail))
         size = job.source.get("size") or list(im.size)
@@ -1875,27 +1921,37 @@ class QueueRunner:
             im = im.resize(tuple(size), Image.Resampling.LANCZOS)
         paths, placed = [], "file"
         if job.source.get("kind") == SOURCE_FOLDER:
-            paths.append(str(savefile.save_batch_result(im, Path(job.source.get("path", "image")).stem, job.mode)))
+            paths.append(
+                str(
+                    savefile.save_batch_result(
+                        colorprofile.tagged(im, icc), Path(job.source.get("path", "image")).stem, job.mode
+                    )
+                )
+            )
         else:
             name = job.source.get("name", "")
             stem = Path(name or "image").stem
             idx = None if job.mode == "upscale" else self._find_open(name, job.source.get("index"), size)
             if job.mode == "upscale":
-                self._open_file(im, f"{stem} upscaled {im.size[0]}x{im.size[1]}")
+                self._open_file(colorprofile.tagged(im, icc), f"{stem} upscaled {im.size[0]}x{im.size[1]}")
                 placed = "document"
             elif idx is not None:
                 self.bridge.pc.connect().activate(idx)
+                if src is None:  # a Text to image job of an older queue.json has no picture that names the profile
+                    icc = self.bridge.document_profile(idx)
+                    im = colorprofile.to_document(im, icc)
                 self._undo_point(job, name)
-                tag = uuid.uuid4().hex[:8]
-                layer = self.bridge._place_png(idx, im, imaging.Box(0, 0, im.size[0], im.size[1]), tag, "rescued")
+                tag, pic = uuid.uuid4().hex[:8], colorprofile.tagged(im, icc)
+                layer = self.bridge._place_png(idx, pic, imaging.Box(0, 0, im.size[0], im.size[1]), tag, "rescued")
                 self.bridge._try("layer.renameLayer", {"layer": layer, "name": f"AI {job.mode} (batch): {stem}"})
                 placed = "layer"
             else:
+                im = colorprofile.tagged(im, icc)
                 path = savefile.save_batch_result(im, stem, job.mode)
                 paths.append(str(path))
                 self._open_file(im, path.stem)
             if job.also_save and placed != "file":
-                paths.append(str(savefile.save_batch_result(im, stem, job.mode)))
+                paths.append(str(savefile.save_batch_result(colorprofile.tagged(im, icc), stem, job.mode)))
             self.bridge._cleanup()
         with self._lock:
             self._set(job, status=DONE, finished=time.time(), placed=placed, results=paths, error="")

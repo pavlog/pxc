@@ -16,7 +16,8 @@
      pc:output    SaveImage/PreviewImage ← the result is taken from here (else: first node with images)
      pc:checkpoint CheckpointLoaderSimple ← the checkpoint (GenParams.checkpoint; SDXL, docs/archiv/sdxl-varianten.md)
      pc:upscale   node with a `megapixels` field ← size of the result (Upscale and Refine modes: the bridge computes it
-                  from the picture and the factor; the picture itself goes to the workflow at its own size)
+                  from the picture and the factor; the picture itself goes to the workflow at its own size);
+                  Ideogram 4.6 gets all its sizes as numbers (restore_size.py, `pc_role` in the _meta)
 
    Model, steps, CFG and sampler stay as saved in the workflow – it is the "recipe" for that model
    (Flux wants CFG 1 and FluxGuidance 30, SDXL something else entirely).
@@ -39,7 +40,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import kandinsky
+from . import kandinsky, restore_size
 
 
 @dataclass
@@ -376,9 +377,10 @@ def apply_template(
                 ):  # a plain seed node (Flux 3 upscale, standard nodes)
                     inp["value"] = p.seed
             elif tag in ("latent", "size"):
+                least = SCHEDULER_SIZE_MIN.get(node.get("class_type"), 0)
                 for k, v in (("width", p.width), ("height", p.height), ("batch_size", p.batch), ("amount", p.batch)):
                     if k in inp and not isinstance(inp[k], list):
-                        inp[k] = v
+                        inp[k] = max(v, least) if k in ("width", "height") else v
                 rkey = str(node.get("_meta", {}).get("pc_ratio_key", ""))
                 if rkey and rkey in inp and not isinstance(inp[rkey], list):  # Ideogram's writer: "W:H" of the picture
                     inp[rkey] = ratio_text(p.width, p.height)
@@ -394,14 +396,15 @@ def apply_template(
             elif tag == "upscale":
                 if "megapixels" in p.extra and "megapixels" in inp and not isinstance(inp["megapixels"], list):
                     inp["megapixels"] = round(float(p.extra["megapixels"]), 4)
-                kandinsky.set_run(node, p.extra)  # a model with a factor and a creativity of its own
             elif tag == "output":
                 out_node = nid
             elif tag == "ref" and node.get("class_type") == "LoadImage":
                 if 1 <= slot_of(node) <= len(refs):
                     inp["image"] = refs[slot_of(node) - 1]
     if kandinsky.in_graph(g):
-        kandinsky.fit_result(g, p.extra)  # 1.5x and 3x
+        kandinsky.fit(g, p.width, p.height, p.extra)
+    if "upscale" in seen:
+        restore_size.fit(g, p.width, p.height, float(p.extra.get("scale", 1.0)))
     if image_name is not None and "image" not in seen:
         raise ValueError("The workflow has no LoadImage node titled pc:image.")
     if mask_name is not None and "mask" not in seen:
@@ -960,6 +963,30 @@ def lora_switches(graph: dict) -> list[str]:
     return [nid for nid, n in graph.items() if isinstance(n, dict) and "lora" in _tags(n)]
 
 
+def chain_after_lora(graph: dict, name: str, strength: float) -> dict:
+    """A copy with one more LoRA right after the speed LoRA (the first pc:lora): everything it fed now takes the new one
+    (Qwen Remove: PrunaAI's remove LoRA on the Turbo LoRA). Unchanged when the graph has no pc:lora."""
+    g = json.loads(json.dumps(graph))
+    lid = next((k for k in lora_switches(g)), None)
+    if lid is None:
+        return g
+    new = "pc_lora_chain"
+    while new in g:
+        new += "_"
+    for n in list(g.values()):
+        if not isinstance(n, dict):
+            continue
+        for k, v in n.get("inputs", {}).items():
+            if isinstance(v, list) and len(v) == 2 and str(v[0]) == str(lid):
+                n["inputs"][k] = [new, v[1]]
+    g[new] = {
+        "class_type": "LoraLoaderModelOnly",
+        "inputs": {"model": [lid, 0], "lora_name": name, "strength_model": strength},
+        "_meta": {"title": f"Extra LoRA {name}"},
+    }
+    return g
+
+
 def bypass_lora(graph: dict) -> dict:
     """Turbo LoRA off: the pc:lora loaders drop out of the graph (whatever read their model gets the model they were
     given) and every pc:sampler takes the values its `pc_no_lora` field lists (e.g. 25 steps instead of 10).
@@ -990,7 +1017,16 @@ def bypass_lora(graph: dict) -> dict:
     return g
 
 
-SAMPLING_NODES = ("KSampler", "KSamplerAdvanced", "CFGGuider", "DualCFGGuider", "SamplerCustom", "BasicGuider")
+SAMPLING_NODES = (
+    "KSampler",
+    "KSamplerAdvanced",
+    "CFGGuider",
+    "DualCFGGuider",
+    "DualModelGuider",  # Ideogram 4 (its second model, for the negative pass, takes no LoRA)
+    "SamplerCustom",
+    "BasicGuider",
+)
+SCHEDULER_SIZE_MIN = {"Ideogram4Scheduler": 256}  # it refuses a smaller side (a flat banner)
 
 
 def _model_root(g: dict, link) -> str:
@@ -1502,6 +1538,33 @@ def inpaint_from_image(graph: dict, image_name: str, mask_name: str, denoise: fl
     }
     inp["latent_image"], inp["model"] = [lat, 0], [dd, 0]
     return True
+
+
+SNAPBACK = "Ideogram46Snapback"
+
+
+def has_snapback(graph: dict) -> bool:
+    """True when the graph ends in Ideogram's Snapback."""
+    return any(n.get("class_type") == SNAPBACK for n in graph.values())
+
+
+def snapback_keep(graph: dict, mask_name: str) -> dict:
+    """Ideogram's Snapback puts the sent picture back where the result looks much the same. Where the sent picture is
+    only a flat colour that leaves grey patches: inside ``mask_name`` (white) the new picture stays. In place."""
+    for nid in [k for k, n in graph.items() if n.get("class_type") == SNAPBACK]:
+        load, msk = f"{nid}_pcsb_load", f"{nid}_pcsb_mask"
+        graph[load] = {
+            "class_type": "LoadImage",
+            "inputs": {"image": mask_name},
+            "_meta": {"title": "Painted-over area"},
+        }
+        graph[msk] = {
+            "class_type": "ImageToMask",
+            "inputs": {"image": [load, 0], "channel": "red"},
+            "_meta": {"title": "The new picture stays here"},
+        }
+        graph[nid]["inputs"]["mask"] = [msk, 0]
+    return graph
 
 
 def noise_mask_start(graph: dict, image_name: str, mask_name: str) -> bool:

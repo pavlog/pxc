@@ -12,10 +12,10 @@ import time
 import tkinter as tk
 from datetime import datetime
 from pathlib import Path
-from tkinter import messagebox, simpledialog, ttk
+from tkinter import simpledialog, ttk
 
 from . import config as cfgmod
-from . import fonts, hostos, kandinsky, models, winlink
+from . import exactfont, fonts, hostos, icons, kandinsky, models, winlink
 from .bridge import Bridge, BridgeError, Request, mask_is_used, prompt_phase_nodes
 from .comfy import Cancelled, ComfyError, ComfyUI
 from .photocraft import PhotoCraft, PhotoCraftError
@@ -57,7 +57,8 @@ REF_NATIVE_DEFAULT = False  # "Send reference images in original size" starts of
 NO_NATIVE_MODELS = ("flux3",)  # no "Original size" row, never sent (user 13.11., choice 1a: 3 and 4 MP not better,
 # only slower; its base 1536² = 2.36 MP is above the 2 MP start value anyway).
 # Text to image ("Canvas size") and Expand (fixed 2 MP) are not touched.
-T2I_MODES = ("txt2img", "layout")  # the window functions that make a new picture from text (Layout to Image: LB1)
+# the window functions that run as Text to image (Layout to Image: LB1; Vary Image starts from the picture)
+T2I_MODES = ("txt2img", "layout", "vary")
 NATIVE_KEEP_MODES = T2I_MODES + (
     "outpaint",
     "inpaint",
@@ -84,6 +85,21 @@ def native_max_mp(model: str, mode: str, vram_gb: "float | None") -> float:
     return high if vram_gb is not None and vram_gb >= gib else low
 
 
+def smart_dot_tip(sel: "tuple[int, int] | None", k: float, k_top: float, whole: bool = False) -> str:
+    """The numbers behind the word: what the model paints the selection with where the slider stands and at its right
+    end."""
+    if not sel:
+        return SMART_NO_SEL_TIP
+    sw, sh = sel
+    paint = f"{max(1, round(sw * k))} × {max(1, round(sh * k))} px"
+    what = "picture" if whole else "selection"
+    text = f"Your {what} is {sw} × {sh} px. Here the model paints it at {paint}"
+    text += " and PxC enlarges the result to fit." if k < 0.995 else "."
+    if k_top > k + 0.005:
+        text += f" At the right end: {max(1, round(sw * k_top))} × {max(1, round(sh * k_top))} px."
+    return text
+
+
 def native_mp_default(mode: str) -> float:
     """The limit of "Original size" / "Use canvas size" a function starts with."""
     return NATIVE_MP if mode in T2I_MODES else NATIVE_MP_EXPAND if mode == "outpaint" else NATIVE_MP_EDIT
@@ -107,6 +123,49 @@ NATIVE_LABEL = (
 )
 NATIVE_LABEL_SEL = "Send selection in original size, up to"  # Fill and Remove Selection send the area around the selection (user 8.12.)
 NATIVE_SEL_MODES = ("inpaint", "remove")
+# Smart resolution (docs/plan/qualitaet-hinweis.md): the functions whose crop gets the slider instead of "Original size"
+SMART_MODES = ("inpaint", "remove", "background", "edit", "multi_edit", "sketch", "scribble")
+# only the flagship model gets the slider; the others keep "Send selection in original size" as in 1.3.10
+SMART_MODELS = ("ideogram46",)
+SMART_LABEL = "Resolution"
+SMART_GRADE_TEXT = {"sharp": "Sharp", "slightly soft": "Soft", "soft": "Very soft"}
+SMART_GRADE_COLOUR = {"sharp": "#39A95D", "slightly soft": "#e8c547", "soft": "#ff6b6b"}  # green, yellow, red
+SMART_TIP = (
+    "How many pixels the model paints your selection with. Left: the model's usual size, the quickest. "
+    "Further right: up to four times as many pixels, sharper on large selections, but slower and it needs more "
+    "graphics memory. Never more than your selection has. Click Auto at the end of the row and PxC sets it just high "
+    "enough that your selection comes back sharp; move it yourself and Auto switches off."
+)
+SMART_AUTO_TIP = (
+    "Auto: the slider goes just high enough that your selection comes back sharp, and follows each new selection."
+)
+SMART_TIP_WHOLE = (  # the functions that send the whole picture (Edit and its tabs, Replace Background)
+    "How many pixels the model paints your picture with. Left: the model's usual size, the quickest. "
+    "Further right: up to four times as many pixels, sharper on large pictures, but slower and it needs more "
+    "graphics memory. Never more than your picture has. Click Auto at the end of the row and PxC sets it just high "
+    "enough that your picture comes back sharp; move it yourself and Auto switches off."
+)
+SMART_AUTO_TIP_WHOLE = "Auto: the slider goes just high enough that your picture comes back sharp."
+SMART_AUTO_TIP_TOP = " Auto stays below a size that ran out of graphics memory on this computer."
+SMART_BLURRY_TIP = " To get it sharp: move the slider to the right, or select a smaller area."
+SMART_BLURRY_TIP_TOP = " To get it sharp: select a smaller area."
+SMART_BLURRY_TIP_EDIT = (
+    " To get it sharp: move the slider to the right, or make the picture smaller in PhotoCraft (Image ▸ Image size)."
+)
+SMART_BLURRY_TIP_EDIT_TOP = " To get it sharp: make the picture smaller in PhotoCraft (Image ▸ Image size)."
+SMART_NO_SEL_TIP = "Select an area in PhotoCraft: the dot and the word here then tell you how sharp it will come back."
+# "may": at this size 4 of 6 rated pictures were clearly soft, the others were not
+SMART_STATUS_SOFT = (
+    "Large area: the result may look softer than your photo. For more detail, move Resolution to the right."
+)
+SMART_STATUS_SOFT_TOP = (
+    "Large area: the result may look softer than your photo. For more detail, select a smaller area."
+)
+SMART_STATUS_SOFT_EDIT_TOP = (
+    "Large picture: the result may look softer than your photo. For more detail, make the picture smaller in "
+    "PhotoCraft (Image ▸ Image size)."
+)
+SMART_OOM = "Not enough graphics memory: move Resolution further left."
 # Context (user 15.12.: B; "sharper" and the hint the same day): the model gets about the same number of pixels whatever the
 # crop, so more Context leaves fewer for the selection; the hint only where the "original size" row is shown
 CONTEXT_TIP = (
@@ -194,6 +253,7 @@ MODE_LABELS = [
     ("outpaint", "Expand Image"),
     ("inpaint", "Fill Selection"),
     ("remove", "Remove Selection"),
+    ("background", "Replace Background"),  # user 22.12.: its own function, below Remove
     (
         "edit",
         "Edit",
@@ -205,6 +265,7 @@ MODE_LABELS = [
         "refine",
         "Refine Image",
     ),  # two functions again since 22.11. (user: Refine with its own symbol, in the list below Edit); "Refine Image" since 24.11.
+    ("vary", "Vary Image"),  # a variant of the open picture (user 22.12.: its own function, below Refine)
     ("upscale", "Upscale"),
     ("img2img", "Image → Image"),  # only for a workflow of your own (no model tab)
 ]
@@ -226,11 +287,13 @@ SHORT_MODES = {
     "sketch": "Sketch",
     "scribble": "Scribble",
     "remove": "Remove Selection",
+    "background": "Replace Background",
     "upscale": "Upscale",
     "refine": "Refine",
+    "vary": "Vary",
     "img2img": "Img2img",
 }  # layer names
-EXPAND_HINT = "Don't use a prompt for expanding."  # user 3.11.
+EXPAND_HINT = "First make the canvas bigger (Crop tool, Enter). A prompt is optional."
 BUILTIN = "Built-in (checkpoint)"
 PROMPT_LINES = 5  # height of the prompt field in lines (it can be dragged taller or smaller)
 NEG_LINES = 2  # SDXL's negative prompt field at the start (dragged like the prompt, user 3.12.)
@@ -477,6 +540,28 @@ def idle(widget, fn, *args):
     return _tk_root(widget).after_idle(_alive_call, widget, fn, args)
 
 
+def bold_ipadx(text: str, size: int = 9) -> int:
+    """The `ipadx` a "Small.Toolbutton" needs so that its text also fits once it is chosen: ttk asks for the width of the
+    normal text, the chosen one is bold and wider ("Strong" lost the edge of its g)."""
+    try:
+        wide = exactfont.make(font(size, bold=True)).measure(text) - exactfont.make(font(size)).measure(text)
+        return max(0, -(-int(wide) // 2))
+    except (tk.TclError, RuntimeError, TypeError, ValueError, AttributeError):
+        return 0
+
+
+def tab_leaves(text, held=lambda: False) -> None:
+    """Tab and Shift+Tab in a Text go to the next and the previous field instead of writing a tab. While ``held()`` is
+    true Tab belongs to someone else (the open @ list of the prompt, atpick.py)."""
+
+    def go(target):
+        target.focus_set()
+        return "break"
+
+    text.bind("<Tab>", lambda e: None if held() else go(text.tk_focusNext()), add="+")
+    text.bind("<<PrevWindow>>", lambda e: go(text.tk_focusPrev()), add="+")  # Shift+Tab under its name on each system
+
+
 def focus_on_click(win) -> None:
     """A window without a title bar (overrideredirect) gets no keyboard focus from a click by itself, so Escape and its
     other keys did nothing after a click into another window and back (the Pick window and the settings, user 25.11.).
@@ -496,6 +581,26 @@ def focus_on_click(win) -> None:
 
     try:
         win.bind("<ButtonPress>", take, add="+")
+    except (tk.TclError, AttributeError):
+        pass
+
+
+def focus_frame(win) -> None:
+    """The 1 px frame of a question or a name dialog is blue (ACCENT) while it has the focus, like the main
+    window's, else grey: without it the window gets lost in front of the other dark windows."""
+
+    def paint():
+        try:
+            now = win.focus_get()
+            has = now is not None and now.winfo_toplevel() is win
+            color = ACCENT if has else WINDOW_BORDER
+            win.configure(highlightbackground=color, highlightcolor=color)
+        except (tk.TclError, AttributeError, KeyError):  # closing, or a widget Tk cannot name: the frame stays
+            pass
+
+    try:
+        win.bind("<FocusIn>", lambda e: paint(), add="+")
+        win.bind("<FocusOut>", lambda e: later(win, 1, paint), add="+")
     except (tk.TclError, AttributeError):
         pass
 
@@ -581,9 +686,25 @@ def cancel_later(widget, job) -> None:
         pass
 
 
+def tip_icons(widget, text: str) -> tuple[str, tuple]:
+    """A tooltip's text and font: "↺" becomes the window's own circle arrow (Inter with the icons in one font), so tip
+    and button show the same symbol. Without the icon fonts the character stays."""
+    plain = font(9)
+    if "↺" not in text or not ICON_FONTS_ADDED or os.environ.get("PCCOMFY_NO_ICON_FONT"):
+        return text, plain
+    family = icons.text_icon_family(icons.TEXT_ICON_SCALES[0])
+    try:
+        if family not in widget.tk.splitlist(widget.tk.call("font", "families")):
+            return text, plain
+    except (tk.TclError, AttributeError):
+        return text, plain
+    return text.replace("↺", chr(icons.codepoints()["seed-last"])), (family, plain[1])
+
+
 def tip_label(tip, text: str):
     """The text of a tooltip: white on the dark of the buttons (PANEL) with a thin grey frame (user 28.11.: "dieselbe
     farbgebung wie auf schaltern (weiß auf dunkel)"; was black on yellow #ffffe0). Every tooltip goes through here."""
+    text, fnt = tip_icons(tip, text)
     lab = tk.Label(
         tip,
         text=text,
@@ -598,7 +719,7 @@ def tip_label(tip, text: str):
         highlightcolor=TIP_BORDER,
         padx=6,
         pady=4,
-        font=font(9),
+        font=fnt,
     )
     lab.pack()
     return lab
@@ -764,10 +885,14 @@ class Slider(tk.Canvas):
     KNOB_ROOM = 14  # the slider's height still fits the old knob, so no row moves
     FILL, REST = "#e6e6e6", "#686868"  # the track up to the value / after it (PhotoCraft's grey)
     FILL_OFF, KNOB_OFF = "#6a6a6a", "#9a9a9a"  # greyed out
+    TICK, TICK_H = "#9a9a9a", 4  # the marks of a slider with steps (`ticks`), half height in px before the scaling
     _knobs: dict = {}  # (colour, size) -> PhotoImage, shared by all sliders
 
-    def __init__(self, parent, from_=0.0, to=1.0, variable=None, command=None, length=None, scale: float = 1.0, **kw):
+    def __init__(
+        self, parent, from_=0.0, to=1.0, variable=None, command=None, length=None, scale: float = 1.0, ticks=(), **kw
+    ):
         self._s = scale
+        self._ticks = tuple(float(t) for t in ticks)  # values that get a short mark across the track
         self._lo, self._hi, self._var, self._cmd = float(from_), float(to), variable, command
         try:
             bg = ttk.Style().lookup("TFrame", "background") or BG
@@ -803,6 +928,12 @@ class Slider(tk.Canvas):
         return out
 
     config = configure
+
+    def set_end(self, to: float):
+        """Another end value; the variable keeps its value (the caller limits it)."""
+        if to != self._hi:
+            self._hi = float(to)
+            self._draw()
 
     def _on(self) -> bool:
         return str(self.cget("state")) != "disabled"
@@ -849,6 +980,10 @@ class Slider(tk.Canvas):
             self.create_line(x0, cy, x1, cy, fill=self.REST, width=t, capstyle="round")
             if xv > x0:
                 self.create_line(x0, cy, xv, cy, fill=self.FILL if on else self.FILL_OFF, width=t, capstyle="round")
+            th = round(self.TICK_H * self._s)
+            for tv in self._ticks:
+                tx = round(x0 + (tv - self._lo) / ((self._hi - self._lo) or 1) * (x1 - x0))
+                self.create_line(tx, cy - th, tx, cy + th + 1, fill=self.TICK, width=max(1, round(self._s)))
             self.create_image(xv, cy, image=self._knob("#ffffff" if on else self.KNOB_OFF, round(self.KNOB * self._s)))
         except (tk.TclError, ImportError, OSError):
             pass
@@ -1129,8 +1264,11 @@ def enhance_tip(model: str, name: str, reroll: bool) -> str:
     return text + ("\n" + ENHANCE_REROLL_TIP if reroll else "")
 
 
-ENHANCE_REROLL_TIP = "↻ Reroll prompt: the next run writes a new prompt. Reroll every run: every run writes a new one."  # only where the icon exists (review 18.11.; 30.11. with the checkbox)
+ENHANCE_REROLL_TIP = "↺ Reroll prompt: the next run writes a new prompt. Reroll every run: every run writes a new one."  # only where the icon exists (review 18.11.; 30.11. with the checkbox)
 LORA_TIP = "The workflow's own LoRA: on/off, and its strength."
+PRUNA_LORA_TIP = (
+    "Remove runs the Turbo LoRA with the Pruna remove LoRA (8 steps): it removes more cleanly in our tests."
+)
 STEPS_FIXED_TIP = (
     "Fixed by the Turbo file's sigma schedule"  # a model variant with its own schedule (variants.py, user 20.11.)
 )
@@ -1182,6 +1320,12 @@ def font(size: int, bold: bool = False) -> tuple:
         return (family, -max(5, round(size * _PX_PER_PT))) if _PX_PER_PT else (family, round(size))
     px = -max(5, round(size * _PX_PER_PT)) if _PX_PER_PT else round(size)  # a size like HEADER_PT (14.4) rounds
     return (FONT, px, "bold") if bold else (FONT, px)
+
+
+def mono_font(size: int) -> tuple:
+    """The font of the JSON field in Layout at `size` pt; like font() in pixels where points do not follow the scale."""
+    family = "Consolas" if hostos.IS_WINDOWS else "DejaVu Sans Mono"
+    return (family, -max(5, round(size * _PX_PER_PT)) if _PX_PER_PT else size)
 
 
 HEADER_PT = 12 * 1.2  # the "P × C" header: 20 % larger than the 12 pt of before (user 11.11.); font() rounds it
@@ -1237,7 +1381,7 @@ def widen_dropdown(cb, pad: int = 28):
             f = cb.tk.call(lb, "cget", "-font")
             vals = [str(v) for v in (cb.cget("values") or ())]
             text_w = max([int(cb.tk.call("font", "measure", f, v)) for v in vals] or [0])
-            scale = float(cb.tk.call("tk", "scaling")) / (96 / 72)
+            scale = (_PX_PER_PT or float(cb.tk.call("tk", "scaling"))) / (96 / 72)
             fw = cb.winfo_width()
             w = max(fw, text_w + round(pad * max(scale, 1.0)))
             x = max(
@@ -1328,13 +1472,15 @@ QUEUE_WINDOW_MODES = (
     "edit",
     "txt2img",
     "layout",
+    "vary",
+    "background",
 )  # the window modes Generate can queue, each only
 # behind itself (user 23.11. evening, choice D; Multi Edit, Sketch, Scribble were taken out again;
 # Layout to Image since 2.12., sixth round of the Layout window: it runs as Text to image)
-QUEUE_LOCKED = "{fn} can't wait in the queue. Wait until the run is over, or press stop."  # no reason given (user 23.11.; "or press stop", user 1.12.)
+QUEUE_LOCKED = "{fn} can't wait in the queue. Wait until the run is over, or click Stop."  # no reason given (user 23.11.; "or press stop", user 1.12.)
 QUEUE_NO_BBOX = QUEUE_LOCKED.format(fn="Insert reference")  # the tab's name, not BBOX (user 23.11.)
-QUEUE_OTHER_FN = "While {run} runs, only {run} can wait in the queue. Wait until the run is over, or press stop."
-QUEUE_NOTHING = "While {run} runs, no other run can wait in the queue. Wait until the run is over, or press stop."  # {run} itself can't wait either (user 7.12.)
+QUEUE_OTHER_FN = "While {run} runs, only {run} can wait in the queue. Wait until the run is over, or click Stop."
+QUEUE_NOTHING = "While {run} runs, no other run can wait in the queue. Wait until the run is over, or click Stop."  # {run} itself can't wait either (user 7.12.)
 # a function as the picker names it (top list, and the Edit list for its tabs): everywhere a function is named, in messages,
 # the queue window and the Advanced settings (user 25.11.: "die Funktionen heißen überall wie im plugin mode wähler");
 # the layer names keep SHORT_MODES
@@ -1361,6 +1507,9 @@ CLIP_DEFAULT = "(workflow default)"
 
 RANDOM_SEED_TIP = "Random seed (-1)"  # the die beside the seed (user 9.12.)
 PAGE_NOT_SAVED = (
+    "made_of",
+    "fill_way",
+    "enhance_fill",
     "mode",
     "workflow",
     "clip",
@@ -1413,12 +1562,12 @@ CUTOUT_TIP = (
     "(lasso or rectangle), only the rectangle around it is used. The result becomes a new layer with a layer mask, or the selection."
 )
 CUTOUT_MISSING = (
-    "No cut-out model found: download birefnet.safetensors, rmbg-2.0.safetensors or the SAM 3 file in the gear "
-    "window, Models, Cut out & Preview."
+    "No cut-out model found: download birefnet.safetensors, rmbg-2.0.safetensors or the SAM 3 file in the "
+    "settings (gear), page Cut out & Preview."
 )
 PICK_MISSING = (
     "SAM 3 needs sam3.1_multiplex_fp16.safetensors (1.7 GB) in ComfyUI's models/checkpoints: download it in the "
-    "gear window, Models, Cut out & Preview."
+    "settings (gear), page Cut out & Preview."
 )
 PICK_NO_NODE = "SAM 3 needs a newer ComfyUI with the SAM 3 nodes (SAM3_Detect): update ComfyUI."
 CUT_NOT_IN_RUN = (
@@ -1433,12 +1582,23 @@ CLOSE_RUN_ASK = "A run is still going in ComfyUI."
 CLOSE_RUN_STOP, CLOSE_RUN_FINISH, CLOSE_RUN_KEEP = "Stop run & close", "Close & let it finish", "Keep open"
 CLOSE_RUN_FINISH_TIP = "ComfyUI finishes the run; its result is not placed in PhotoCraft."
 CLOSE_SURE_ASK, CLOSE_SURE_CLOSE = "Are you sure you want to close PxC?", "Close"  # X with no run (user 26.11.)
+
+
+def close_download_ask(n: int) -> str:
+    """The line of the close question while downloads run."""
+    if n == 1:
+        return "1 download is still running. Closing stops it; start it again later to go on where it stopped."
+    return f"{n} downloads are still running. Closing stops them; start them again later to go on where they stopped."
+
+
 NO_LLM_MODES = (
     "outpaint",
     "remove",
     "sketch",
     "scribble",
     "layout",
+    "vary",
+    "background",
 ) + SCALE_MODES  # no "Enhance my Prompt with LLM" row: fixed or ready-made prompts (user 30.10.);
 # Sketch: the upsampler always runs with Flux 3, Flux 2 and Qwen, Fibo never has one (user 10.11.)
 EDIT_MODES = (
@@ -1496,6 +1656,10 @@ def zoom_text(zoomed, total: int = 1) -> str:
     return f" · the picture around the box moved{which}: run it again with a new seed"
 
 
+MIX_TIP = (
+    "How much of the new image goes into the result; the rest is your picture, plainly enlarged. "
+    "Lower = softer, with more natural skin; higher = sharper."
+)
 CREATIVITY_TIP = (
     "How much new detail Kandinsky adds: 0 stays closest to your picture, 8 invents the most. Starts at "
     f"{kandinsky.CREATIVITY_START}."
@@ -1556,7 +1720,7 @@ PICK_ARROW = (
 GRIP_PX = 12 if hostos.IS_MAC else 7
 PICK_GAP = 3  # px between the function chip and the model chip (user 20.11.; 6 -> 3 narrower, 20.11.)
 PICK_PAD_X = 4  # inner side padding of the two head chips (20.11.)
-PICK_ICON = 0.9  # the symbols in the function list: 90 % of the chip's, so the rows have a little room between them (user 20.11.)
+PICK_ICON = 0.9  # the function symbols in the list and in the chip, as a share of ICON_PX
 PICK_ICON_GAP = 6  # px between a symbol and its text in the function list (user 20.11.: the room was too wide)
 PICK_CHOSEN = (
     "#5ba3f5"  # the chosen entry of the function / model list: light blue (not bold) instead of a dot (user 20.11.)
@@ -1599,6 +1763,9 @@ __all__ = [
     "idle",
     "focus_back",
     "focus_on_click",
+    "focus_frame",
+    "bold_ipadx",
+    "tab_leaves",
     "stay_above",
     "focus_owner",
     "holds_focus",
@@ -1681,6 +1848,26 @@ __all__ = [
     "NATIVE_LABEL",
     "NATIVE_LABEL_SEL",
     "NATIVE_SEL_MODES",
+    "SMART_MODELS",
+    "SMART_MODES",
+    "SMART_LABEL",
+    "SMART_GRADE_TEXT",
+    "SMART_GRADE_COLOUR",
+    "SMART_TIP",
+    "SMART_TIP_WHOLE",
+    "SMART_AUTO_TIP",
+    "SMART_AUTO_TIP_TOP",
+    "SMART_AUTO_TIP_WHOLE",
+    "SMART_BLURRY_TIP",
+    "SMART_BLURRY_TIP_TOP",
+    "SMART_BLURRY_TIP_EDIT",
+    "SMART_BLURRY_TIP_EDIT_TOP",
+    "SMART_NO_SEL_TIP",
+    "SMART_STATUS_SOFT",
+    "SMART_STATUS_SOFT_TOP",
+    "SMART_STATUS_SOFT_EDIT_TOP",
+    "SMART_OOM",
+    "smart_dot_tip",
     "CONTEXT_TIP",
     "CONTEXT_TIP_NATIVE",
     "NATIVE_TIP_SEL",
@@ -1693,6 +1880,7 @@ __all__ = [
     "NATIVE_TIP_END",
     "START_DENOISE_TIP",
     "CREATIVITY_TIP",
+    "MIX_TIP",
     "json",
     "os",
     "queue",
@@ -1703,7 +1891,6 @@ __all__ = [
     "tk",
     "datetime",
     "Path",
-    "messagebox",
     "simpledialog",
     "ttk",
     "cfgmod",
@@ -1784,11 +1971,13 @@ __all__ = [
     "ENHANCE_LABELS",
     "ENHANCE_REROLL_TIP",
     "LORA_TIP",
+    "PRUNA_LORA_TIP",
     "STEPS_FIXED_TIP",
     "STAGE_TIP",
     "FONT",
     "ICON_FONTS_ADDED",
     "font",
+    "mono_font",
     "set_font_scaling",
     "CLIP_DEFAULT",
     "BG",
@@ -1821,6 +2010,7 @@ __all__ = [
     "CLOSE_RUN_FINISH_TIP",
     "CLOSE_SURE_ASK",
     "CLOSE_SURE_CLOSE",
+    "close_download_ask",
     "UNDO_HIDE_MODES",
     "LIVE_TIP",
     "LLM_TIP",

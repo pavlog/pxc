@@ -6,6 +6,58 @@ entry here.
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-29
+
+Two new functions, Replace Background and Vary Image, much more for Ideogram 4.6, Kandinsky ImageSR without an add-on, and true colors for photos with a color profile. Works with PhotoCraft 0.25 on Windows again.
+
+### Updating from 1.3.10
+- **First update ComfyUI to 0.50 or newer** and install the add-on
+  [ComfyUI-KJNodes](https://github.com/kijai/ComfyUI-KJNodes) if you do not have it yet (ComfyUI Manager), then restart
+  ComfyUI.
+- **Installed with git:** in gear ▸ Other settings press **Check now**, then **Update now**, and restart PxC.
+- **Installed from the ZIP (Windows, Linux):** download **Source code (zip)** below and close PxC. Open the ZIP, go into its folder
+  `pxc-<version>` and copy everything in it over your PxC folder (replace the files), then start PxC. Your settings stay;
+  the setup script need not run again.
+- **Portable ZIP** (`pxc-1.4.0-windows-portable.zip`): close PxC and copy what is in its folder `PxC` over your PxC
+  folder. New installs on Windows can take it too; it starts with its own, fresh settings.
+- **macOS (beta):** download `pxc-1.4.0-macos.zip` below, close PxC and copy what is in its folder `pxc` over your PxC
+  folder. If macOS then blocks `PxC.command`: System Settings ▸ Privacy & Security ▸ **Open Anyway**.
+- **PxC does not start with PhotoCraft 0.25 on Windows?** Close PhotoCraft, delete the file `data\photocraft.token` in
+  your PxC folder and start PxC again; then update as above.
+- **New functions need new files:** the settings show per model what is missing; **Download missing files** gets it.
+
+### Added
+- **Replace Background** (Ideogram 4.6): describe a new background. Your subject and the background arrive as two layers, with an editable mask on the subject; your photo stays untouched. It needs the RMBG-3.0 files (8.4 GB, plus 4.9 GB for the text encoder if you do not have it), which are for non-commercial use only (CC BY-NC 4.0).
+- **Vary Image** (Flux 3, Flux 2, Qwen Image 2.1, Fibo, Krea 2, MiniMax, Z-Image and Ideogram 4.6): makes a variation of the open picture as a new layer, Subtle or Strong. Leave the prompt empty and PxC describes the picture for you. Z-Image and MiniMax need one more file for it (7.3 GB), Flux 2 another one (4.9 GB).
+- **Ideogram 4.6** can now do Upscale (extra LoRA, 100 MB), Sketch to image and Scribble on photo.
+- **Ideogram 4.6, Resolution slider** under Generate: further right gives a sharper result on large selections, and a colored dot and a word say before the run how sharp it will be. **Auto** sets it for you. It replaces the "original size" setting for this model.
+- Right-click a setting for "Reset to default". The ⋯ menu in Other settings resets the whole page.
+- Layout to Image: save and load a layout as a JSON file (Templates ▾).
+- MiniMax, Multi image edit: "Enhance my Prompt with LLM" is back (off at first).
+
+### Changed
+- **A missing LoRA no longer locks the whole model**, only the functions that need it. The settings say which ones.
+- **Kandinsky ImageSR** runs on ComfyUI's own nodes, without the add-on `kandinsky-imagesr`. Your model file keeps working; if `ae.safetensors` is missing, "Download missing files" gets it (335 MB). You can delete the add-on and the folder `kandinsky-sr-bundle` after the update.
+- **Remove** with Ideogram 4.6 and Qwen: name what to remove; it works more reliably now. To fill a selection without naming anything, use Fill Selection with an empty prompt. With the optional Pruna remove LoRA and the Turbo LoRA, Qwen removes more cleanly, in 8 steps.
+- **Expand Image** with Ideogram 4.6 no longer returns a white area (extra LoRA, 212 MB; without it Expand is locked). With every model PxC tries once more when the new area comes back empty.
+- **Upscale and Refine Image** with Kandinsky ImageSR and Flux 3: the Mix Source/New slider is now in the main window. Change only this slider (same picture and seed), and PxC mixes the last result again without a new run.
+- **True colors:** photos in Adobe RGB, Display P3 or ProPhoto RGB keep their colors and their color profile.
+- One Ctrl+Z in PhotoCraft now takes a whole Fill or Remove back.
+
+### Fixed
+- PxC starts PhotoCraft 0.25 on Windows again.
+- Results are no longer lost when a dialog is open in PhotoCraft or the document was closed during the run, and they no longer land in another document with the same name. Switching tabs while a result is placed can no longer close a document without saving.
+- Settings, history and saved prompts can no longer be lost when PxC or the PC stops while saving.
+- Steps, CFG, sampler and other settings no longer carry over from one function or model to another without a word. Runs loaded from the history bring their own settings back.
+- Fill and Remove: no more shifted edges with MiniMax and Qwen, and fewer flat gray areas with Ideogram 4.6 and an empty prompt.
+- Ideogram 4: custom LoRAs now have an effect. Ideogram 4 and 4.6 also work on flat canvases such as banners.
+- Queue: runs you add right after a restart are no longer cancelled, and the window no longer freezes when ComfyUI hangs.
+- Phone photos as reference images are no longer sideways.
+- Ctrl shortcuts work with Russian, Greek and other non-Latin keyboard layouts ([#17](https://github.com/phil-haderer/pxc/issues/17)).
+- PxC's own result files no longer fill up File › Open Recent in PhotoCraft.
+- When PxC cannot start, it says why. On Windows it asks for photocraft.exe if it cannot find it; on Linux it finds PhotoCraft as a Flatpak.
+- Linux and macOS: text, icons and spacing keep their proportions at every Interface scale, and PxC's windows no longer stay in front of other programs.
+
 ## [1.3.10] - 2026-12-20
 
 Kandinsky ImageSR works with the normal version of its ComfyUI add-on (0.2.2 or newer) instead of "nightly", and PxC explains it more clearly when the add-on does not load.

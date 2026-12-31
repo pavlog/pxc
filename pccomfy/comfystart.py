@@ -17,6 +17,7 @@ from pathlib import Path
 from . import comfyaddr
 from . import config as cfgmod
 from .hostos import IS_WINDOWS
+from .testguard import from_tests_folder, is_pxc_itself
 
 KEY_FILE = "comfyui_start_file"
 KEY_AUTO = "comfyui_autostart"
@@ -73,6 +74,8 @@ def start(
     """Starts the start file (the setting when ``path`` is None). (True, what happened) or (False, why not).
     Nothing is started for an address of another computer, for a missing file or while the last start still runs."""
     global _proc
+    if popen is subprocess.Popen and (from_tests_folder() or not is_pxc_itself()):
+        return False, "ComfyUI is never started from a test script"
     path = start_file() if path is None else path
     if url is not None and not comfyaddr.is_local(url):
         return False, "ComfyUI is set to another computer: PxC starts only a ComfyUI on this one"

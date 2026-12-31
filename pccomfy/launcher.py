@@ -27,8 +27,9 @@ import sys
 import time
 from pathlib import Path
 
-from . import config as cfgmod
+from . import config as cfgmod, tokenfile
 from .appname import APP_NAME
+from .config import CONFIG_BROKEN
 from .hostos import IS_MAC, IS_WINDOWS
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -240,11 +241,14 @@ def start_photocraft(
     port = int(pcc["port"])
     is_open = is_open or (lambda: port_open(host, port))
     Path(pcc["exchange_dir"]).expanduser().mkdir(parents=True, exist_ok=True)
-    Path(pcc["token_file"]).expanduser().parent.mkdir(
-        parents=True, exist_ok=True
-    )  # Flatpak: the folder must exist to be opened
+    token = Path(pcc["token_file"]).expanduser()
+    token.parent.mkdir(parents=True, exist_ok=True)  # Flatpak: the folder must exist to be opened
+    tokenfile.protect(token)
     kw = {} if IS_WINDOWS else {"start_new_session": True}  # Linux: PhotoCraft outlives the terminal
-    proc = popen(photocraft_args(exe, cfg), cwd=str(photocraft_cwd()), close_fds=True, **kw)
+    try:
+        proc = popen(photocraft_args(exe, cfg), cwd=str(photocraft_cwd()), close_fds=True, **kw)
+    except OSError as e:  # not a program, blocked by an antivirus, needs admin rights: pythonw would end without a word
+        raise LaunchError(f"PhotoCraft could not be started:\n{exe}\n{e.strerror or e}\n{config_hint()}") from e
     start = time.monotonic()
     end = start + wait_s
     while True:
@@ -285,19 +289,27 @@ def _exit_code(proc):
 
 
 def launch(exe: str) -> int:
-    cfg = cfgmod.load()
+    try:
+        cfg = cfgmod.load()
+    except (ValueError, OSError) as e:  # a typo in config.toml (TOMLDecodeError) or a file that cannot be read
+        _error(CONFIG_BROKEN.format(file=cfgmod.CONFIG_FILE, error=e))
+        return 1
     linux = not IS_WINDOWS and not IS_MAC
     if linux:
         refresh_desktop_entry()  # B3: an entry of an older PxC still names the path; PhotoCraft's AppRun needs it gone
-    moved = bool(linux and exe and not is_flatpak(exe) and not Path(exe).exists())
-    if moved:  # A5 (user 11.12.): the AppImage was moved or updated under a new name since the menu entry was made
-        exe = ""
+    wrong = ""  # Windows: a path that leads nowhere, named in the message when nothing else turns up
+    # A5 (user 11.12.): PhotoCraft was moved or updated under a new name since the menu entry or shortcut was made
+    if not IS_MAC and exe and not is_flatpak(exe) and not Path(exe).exists():
+        wrong, exe = (exe if IS_WINDOWS else ""), ""
     if (
         not exe
     ):  # Linux; and the portable "Start PxC.bat" on Windows (PhotoCraft next to the folder, docs/plan/portable.md)
-        exe = configured_photocraft(cfg) or find_photocraft() or ""
+        configured = configured_photocraft(cfg)
+        if IS_WINDOWS and configured and not Path(configured).is_file():
+            wrong, configured = wrong or configured, ""
+        exe = configured or (remembered_photocraft() if IS_WINDOWS else "") or find_photocraft() or ""
         pcc = cfg["photocraft"]
-        if not exe and linux and not port_open(pcc["host"], int(pcc["port"])):
+        if not exe and not IS_MAC and not port_open(pcc["host"], int(pcc["port"])):
             if NOT_EXECUTABLE and offer_executable(NOT_EXECUTABLE[0]):  # A1: set the execute bit on his word
                 exe = str(NOT_EXECUTABLE[0])
             elif NOT_EXECUTABLE:
@@ -305,9 +317,12 @@ def launch(exe: str) -> int:
                 return 1
             else:
                 exe = ask_photocraft() or ""
+                if IS_WINDOWS and not (exe.lower().endswith(".exe") and Path(exe).is_file()):
+                    exe = ""  # typed into the dialog by hand: not a program
             remember_photocraft(exe)
         elif exe and linux and exe != os.environ.get("PHOTOCRAFT") and exe != cfgmod.get_setting(LINUX_PATH_KEY):
             remember_photocraft(exe)  # A5: found anew, quietly kept for the next start
+    exe = exe or wrong
     try:
         start_photocraft(exe, cfg)
     except LaunchError as e:
@@ -391,8 +406,10 @@ def create_shortcut(exe: str, name: str = NAME, folder: str | None = None) -> Pa
 
 
 def _version(folder: Path) -> tuple:
-    """The numbers in a folder name ("photocraft-0.17.0-windows-x64-portable" -> (0, 17, 0, 64)), to take the newest."""
-    return tuple(int(n) for n in re.findall(r"\d+", folder.name))
+    """What the newest copy is chosen by: the numbers in its name ("photocraft-0.17.0-windows-x64-portable" ->
+    (True, 0, 17, 0, 64)); a test version ("0.24.0-rc.2") comes after every normal one, also one without a number."""
+    test = re.search(r"\d[-_.]?(rc|beta|alpha|pre)", folder.name.lower())
+    return (not test, *(int(n) for n in re.findall(r"\d+", folder.name)))
 
 
 def find_photocraft(roots: list[Path] | None = None) -> str | None:
@@ -424,7 +441,7 @@ def find_photocraft(roots: list[Path] | None = None) -> str | None:
     return str(max(found, key=_version) / "photocraft.exe") if found else None
 
 
-LINUX_PATH_KEY = "photocraft_path"  # the settings key of the path the user chose (Linux, issue pxc #8)
+LINUX_PATH_KEY = "photocraft_path"  # the settings key of the path the user chose (issue pxc #8; Windows too)
 NOT_EXECUTABLE: list[Path] = []  # AppImages the last search found without the execute bit
 QUOTES = "\"'"  # stripped from a path typed in the terminal
 
@@ -638,14 +655,20 @@ def not_executable_hint() -> str:
 
 
 def remember_photocraft(exe: str) -> None:
-    """Linux: keep the path the user chose, so the next start finds it (issue pxc #8). Windows keeps the path in its
-    shortcut as before."""
-    if IS_WINDOWS or IS_MAC or not exe:
+    """Keep the path the user chose, so the next start finds it (issue pxc #8). Linux, and Windows when the path in
+    the shortcut leads nowhere."""
+    if IS_MAC or not exe:
         return
     try:
         cfgmod.set_setting(LINUX_PATH_KEY, exe)
     except OSError:
         pass
+
+
+def remembered_photocraft() -> str:
+    """The path remember_photocraft kept, "" when there is none or the file is gone."""
+    got = cfgmod.get_setting(LINUX_PATH_KEY)
+    return got if isinstance(got, str) and got and Path(got).is_file() else ""
 
 
 def _find_photocraft_linux(roots: list[Path] | None = None) -> str | None:
@@ -655,6 +678,7 @@ def _find_photocraft_linux(roots: list[Path] | None = None) -> str | None:
     With `roots` only those are searched (the tests). Several copies: the highest version in the folder name (a plain file has none).
     The path the user chose once (LINUX_PATH_KEY, issue pxc #8: an AppImage elsewhere) comes right after $PHOTOCRAFT; an
     AppImage without the execute bit is not taken but kept in `NOT_EXECUTABLE` for the hint."""
+    everywhere = roots is None
     if roots is None:
         env = os.environ.get("PHOTOCRAFT")
         if env and (is_flatpak(env) or Path(env).is_file()):
@@ -690,12 +714,12 @@ def _find_photocraft_linux(roots: list[Path] | None = None) -> str | None:
                         if d not in NOT_EXECUTABLE:
                             NOT_EXECUTABLE.append(d)  # downloaded, never made executable (issue pxc #8)
                 elif d.is_file() and name == "photocraft" and os.access(d, os.X_OK):
-                    found.append(((), d))  # the binary itself, without a version in its name
+                    found.append(((True,), d))  # the binary itself, without a version in its name
         except OSError:
             continue
     if found:
         return str(max(found, key=lambda f: f[0])[1])
-    return _find_flatpak() if roots is None else None
+    return _find_flatpak() if everywhere else None
 
 
 def app_binary(app: Path) -> str | None:
@@ -966,7 +990,8 @@ def main_shortcut(exe: str | None = None, name: str = NAME) -> int:
             print(problem)
             print("No menu entry yet: fix this, then run ./setup-linux.sh again.")
             return 1
-    remember_photocraft(exe)
+    if not IS_WINDOWS:  # Windows: the shortcut holds the path
+        remember_photocraft(exe)
     try:
         print(f"Created: {(create_shortcut if IS_WINDOWS else create_desktop_entry)(exe, name)}")
     except (LaunchError, OSError, subprocess.SubprocessError) as e:

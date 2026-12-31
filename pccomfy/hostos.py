@@ -91,6 +91,13 @@ def bind_shortcut(widget, seq: str, func, add=None, mac: bool | None = None) -> 
             pass
 
 
+def bind_alt_click(widget, func, mac: bool | None = None) -> None:
+    """Alt+click; macOS reports the same key as Option (Mod2), which <Alt-…> does not match."""
+    widget.bind("<Alt-ButtonPress-1>", func)
+    if IS_MAC if mac is None else mac:
+        widget.bind("<Option-ButtonPress-1>", func)
+
+
 def key_label(text: str, mac: bool | None = None) -> str:
     """A shortcut as menus and tips show it: "Ctrl+C" on Windows and Linux, "Cmd+C" on macOS."""
     return text.replace("Ctrl+", "Cmd+") if (IS_MAC if mac is None else mac) else text
@@ -142,7 +149,6 @@ def keep_small_above_root(root, mac: bool | None = None) -> bool:
         except Exception:
             try:
                 if getattr(top, "_pcc_hidden", False):  # never leave a window invisible
-                    top._pcc_hidden = False
                     top.attributes("-alpha", 1.0)
             except Exception:
                 pass
@@ -157,14 +163,75 @@ def keep_small_above_root(root, mac: bool | None = None) -> bool:
         except Exception:
             pass
 
+    def on_unmap(event):
+        # macOS puts the title bar back with the next map: see-through until above()
+        if getattr(event.widget, "_pcc_plain", False):
+            see_through(event.widget)
+
     root.bind_class(TOP_KW.get("class_", "Pccomfy"), "<Map>", on_map, "+")
+    root.bind_class(TOP_KW.get("class_", "Pccomfy"), "<Unmap>", on_unmap, "+")
+    return True
+
+
+HOVER_CHECK_MS = 150
+BUTTONS_DOWN = 0x1F00  # Button1 to Button5 in an event's state
+
+
+def repair_hover(root, mac: bool | None = None) -> bool:
+    """macOS: sends the <Enter> and <Leave> that Aqua Tk leaves out. A window that becomes active while the mouse is
+    already in it gets only <Motion> until the mouse leaves it once (Tk 9.0.4: tkPointerWindow stays nil), so no tooltip
+    and no hover colour came. Windows and Linux: nothing bound (returns False)."""
+    if not (IS_MAC if mac is None else mac):
+        return False
+    over = {"widget": None, "ours": False}  # ours: this <Enter> was sent here, so the <Leave> has to be too
+
+    def send(widget, name):
+        if widget is not None and widget.winfo_exists():
+            widget.event_generate(name)
+
+    def on_enter(event):
+        over.update(widget=event.widget, ours=False)
+
+    def on_leave(event):
+        if event.widget is over["widget"]:
+            over.update(widget=None, ours=False)
+
+    def inside(widget) -> bool:
+        if not widget.winfo_exists() or not widget.winfo_ismapped():
+            return False
+        x, y = widget.winfo_pointerxy()
+        x, y = x - widget.winfo_rootx(), y - widget.winfo_rooty()
+        return 0 <= x < widget.winfo_width() and 0 <= y < widget.winfo_height()
+
+    def check(widget):
+        if over["widget"] is not widget or not over["ours"]:
+            return
+        if inside(widget):
+            root.after(HOVER_CHECK_MS, lambda: check(widget))
+        else:
+            send(widget, "<Leave>")
+
+    def on_motion(event):
+        widget = event.widget
+        if widget is over["widget"] or isinstance(widget, str) or int(event.state) & BUTTONS_DOWN:
+            return
+        send(over["widget"], "<Leave>")
+        send(widget, "<Enter>")
+        over.update(widget=widget, ours=True)
+        root.after(HOVER_CHECK_MS, lambda: check(widget))
+
+    root.bind_all("<Enter>", on_enter, "+")
+    root.bind_all("<Leave>", on_leave, "+")
+    root.bind_all("<Motion>", on_motion, "+")
     return True
 
 
 def plain_now(top) -> bool:
     """macOS: takes the title bar off a mapped small window (frameless) and keeps its place: without the bar macOS leaves
     the content where it was, so the window sat lower by the bar's height (Mac VM 8.12.: Settings and Cut out opened too
-    far down). Also takes the window shadow off (mac_no_shadow). True when the mask changed."""
+    far down). When a window comes back (withdraw, deiconify), macOS puts the bar above the content instead and Tk
+    reports the bar's place: there the content's own place counts, or it crept up 32 px each time (Mac VM 29.12.).
+    Also takes the window shadow off (mac_no_shadow). True when the mask changed."""
     try:
         if not tuple(top.wm_attributes("-stylemask")):
             return False
@@ -173,14 +240,18 @@ def plain_now(top) -> bool:
             int(top.winfo_reqwidth()),
             int(top.winfo_reqheight()),
         )
+        place = m.group(3) + m.group(4) if m else ""
+        if getattr(top, "_pcc_was_plain", False):
+            place = f"+{int(top.winfo_rootx())}+{int(top.winfo_rooty())}"
+        top._pcc_was_plain = True
         top.wm_attributes("-stylemask", ())
         if m and natural:
             # after the mask change Tk kept the height fixed (measured: 300x62 for 300x362 asked): "" lets the window
             # follow its content again (Layout had room left at the bottom, Cut out hid its options under the picture)
             top.geometry("")
-            top.geometry(m.group(3) + m.group(4))
+            top.geometry(place)
         elif m:
-            top.geometry(f"{m.group(1)}x{m.group(2)}{m.group(3)}{m.group(4)}")  # a size PxC set stays
+            top.geometry(f"{m.group(1)}x{m.group(2)}{place}")  # a size PxC set stays
         mac_no_shadow()
         return True
     except Exception:
@@ -333,25 +404,35 @@ def mac_no_titlebar(root) -> bool:
         return False
 
 
+def see_through(win) -> None:
+    """Hides a small window by -alpha 0 until keep_small_above_root has taken its title bar off (macOS)."""
+    try:
+        win.attributes("-alpha", 0.0)
+        win._pcc_hidden = True
+    except Exception:
+        pass
+
+
 def frameless(win, mac: bool | None = None) -> str:
-    """A small window (Settings, Layout, Queue, Tip of the day …) without a title bar. Windows and Linux: overrideredirect,
-    as always. macOS: a normal window with an empty -stylemask, like the main window: measured in the Mac VM 8.12., an
+    """A small window (Settings, Layout, Queue, Tip of the day …) without a title bar. Windows: overrideredirect,
+    as always. Linux with X11: a window the window manager manages, without decoration (x11link.managed_plain), else it
+    would lie over every other program; without X11 overrideredirect. macOS: a normal window with an empty -stylemask, like the main window: measured in the Mac VM 8.12., an
     overrideredirect window there never becomes the key window (after a click into Layout, dragging PxC's header moved
     the Layout window) and has rounded corners. The mask is set by keep_small_above_root one event-loop turn after each
     <Map>: set before (here), `transient` and the mapping put "titled" back and the window stayed 1x1 px (Layout and Cut
     out seemed not to open). Until then the window is see-through (-alpha 0), so its title bar never shows. Returns
-    "stylemask" (marked) or "override"."""
+    "stylemask" (marked), "managed" or "override"."""
     if IS_MAC if mac is None else mac:
         try:
             win._pcc_plain = True
-            try:  # invisible until the mask is off (user 8.12.: Settings showed its title bar for a moment)
-                win.attributes("-alpha", 0.0)
-                win._pcc_hidden = True
-            except Exception:
-                pass
+            see_through(win)  # until the mask is off (user 8.12.: Settings showed its title bar for a moment)
             return "stylemask"
         except Exception:
             pass
+    from . import x11link  # pylint: disable=import-outside-toplevel  # needs tkinter, the launcher runs without
+
+    if x11link.managed_plain(win):
+        return "managed"
     win.wm_overrideredirect(True)
     return "override"
 

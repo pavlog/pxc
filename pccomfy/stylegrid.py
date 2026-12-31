@@ -17,7 +17,7 @@ import re
 
 import tkinter as tk
 
-from . import hostos
+from . import hostos, spacing
 from .gui_common import (
     ACCENT,
     BG,
@@ -218,7 +218,7 @@ class StyleGrid:
         the room under the title takes what is left (at least GAP)."""
         if title_mid is None:
             extra = max(0, int(offset) - self.chips_offset())
-            self.l_title.pack_configure(pady=(extra, self._px(GAP)))
+            self.l_title.pack_configure(pady=(spacing.Keep(extra), spacing.Keep(self._px(GAP))))
             return
         th = int(self.l_title.winfo_reqheight())
         # the frame's own top padding (PAD) would keep the title lower than the small windows' (G55, user 9.12.: "Überall
@@ -230,7 +230,7 @@ class StyleGrid:
             self.f_bottom.pack(side="bottom", fill="x")
         above = max(0, int(title_mid) - 1 - th // 2)
         below = max(self._px(GAP), int(offset) - (1 + above + th))
-        self.l_title.pack_configure(pady=(above, below))
+        self.l_title.pack_configure(pady=(spacing.Keep(above), spacing.Keep(below)))  # final pixels
 
     def _grab(self, tries: int = 5):
         top = self.top

@@ -11,6 +11,8 @@ import json
 import time
 from pathlib import Path
 
+from .safefile import atomic_write_json
+
 KEEP = 20
 TEXT_W = 44  # characters of the prompt shown in the menu
 
@@ -32,8 +34,7 @@ def add(path: Path, entry: dict, keep: int = KEEP) -> list[dict]:
     """Put a finished run in front and keep the newest `keep`. A file that cannot be written is left alone."""
     runs = ([entry] + load(path))[:keep]
     try:
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-        Path(path).write_text(json.dumps(runs, indent=1, ensure_ascii=False), encoding="utf-8")
+        atomic_write_json(path, runs)
     except (OSError, TypeError, ValueError):
         pass
     return runs
@@ -42,8 +43,7 @@ def add(path: Path, entry: dict, keep: int = KEEP) -> list[dict]:
 def clear(path: Path) -> None:
     """Erase the history: the file is written empty (a file that cannot be written is left alone)."""
     try:
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-        Path(path).write_text("[]", encoding="utf-8")
+        atomic_write_json(path, [])
     except OSError:
         pass
 

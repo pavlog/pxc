@@ -20,9 +20,13 @@ from .gui_pick import PickWinMixin
 from .gui_layout import LayoutWinMixin
 from .gui_queuewin import QueueWinMixin
 from .gui_variants import VariantChoiceMixin
+from .gui_smartres import SmartResMixin
+from .gui_reset import ResetMixin
+from .gui_vary import VaryMixin
+from .gui_background import BackgroundRowMixin
 from . import clipboard
 from .popmenu import PopMenu
-from . import hostos, icons, jobqueue, kandinsky, savefile, sdxl, spacing, startlog, x11link
+from . import hostos, icons, jobqueue, kandinsky, maclink, savefile, sdxl, spacing, startlog, smartres, x11link
 from .appname import HEADER_TITLE, WINDOW_TITLE
 
 REVEAL_MS = (
@@ -56,6 +60,10 @@ class App(
     PickWinMixin,
     LayoutWinMixin,
     VariantChoiceMixin,
+    SmartResMixin,
+    ResetMixin,
+    VaryMixin,
+    BackgroundRowMixin,
 ):
     def __init__(self, cfg: dict):
         self.cfg = cfg
@@ -73,6 +81,7 @@ class App(
             cfgmod.get_setting("comfyui_url") or cc["url"]
         )  # the address from Other settings wins over config.toml
         self.bridge = Bridge(self.pc, self.comfy, pcc["exchange_dir"])
+        self.bridge.on_described = lambda text, key: self.events.put(("described", (text, key)))
         self.workflows_dir, self._wf_dir_note = cfgmod.effective_workflows_dir(cc["workflows_dir"])
         self.events: queue.Queue = queue.Queue()
         self.worker: threading.Thread | None = None
@@ -88,6 +97,7 @@ class App(
         _dpi_aware()  # without it Windows stretches the window as a bitmap on a scaled display: blurry text
         self.root = tk.Tk(**hostos.ROOT_KW)
         hostos.keep_small_above_root(self.root)  # macOS only: small windows above the topmost main window (8.12.)
+        hostos.repair_hover(self.root)  # macOS only: tooltips and hover colours
         try:  # invisible from the first moment, shown when it is in its place (_hide_until_placed, user 22.11.)
             self.root.attributes("-alpha", 0.0)
         except tk.TclError:
@@ -118,7 +128,8 @@ class App(
         self._apply_linux_scale()  # Linux: the detected scale; everywhere: the user's own choice (Other settings)
         try:
             # display scaling (150 % = 1.5); never below 100 % unless the user chose a smaller scale (Interface scale)
-            self.ui = max(0.5 if self._own_scale else 1.0, float(self.root.winfo_fpixels("1i")) / 96)
+            shown = getattr(self, "_mac_scale", None) or float(self.root.winfo_fpixels("1i")) / 96
+            self.ui = max(0.5 if self._own_scale else 1.0, shown)
         except Exception:
             self.ui = 1.0
         spacing.install(self.ui / spacing.REF)  # the gaps keep the proportion to the text at every scale (spacing.py)
@@ -171,6 +182,8 @@ class App(
         self.v_res = tk.IntVar(value=g("base_res", d["base_res"]))
         self.v_native = tk.BooleanVar(value=bool(g("native", True)))  # "Original size" (Advanced settings)
         self.v_native_mp = tk.DoubleVar(value=float(g("native_mp", native_mp_default(g("mode", "inpaint")))))
+        self.v_res_level = tk.DoubleVar(value=smartres.as_scale(g("res_level", 1.0)))  # Smart resolution: 1 to 4
+        self.v_res_auto = tk.BooleanVar(value=bool(g("res_auto", False)))  # ... "Auto" (off from the start)
         self.v_ref_native = tk.BooleanVar(
             value=bool(g("ref_native", REF_NATIVE_DEFAULT))
         )  # Multi Image Edit: reference images in original size
@@ -255,12 +268,9 @@ class App(
         # in the reference box, which is built only for a function with references: a start on Text to Image took no drop
         # (user 10.12.: "drag and drop von einem bild geht schon wieder nicht, mit load image geht es allerdings")
         self._meta_dnd = self._meta_setup_dnd()
-        # the edge feather is not kept from the last time: every start has the function's own value (decision of the
-        # user 28.10.; before, every start showed 2 % and Fibo Fill / Qwen Fill looked hard until the function was chosen again)
-        spec = self._model().modes.get(self.v_mode.get()) if self._model() else None
-        self.v_feather.set(float(spec.settings.get("feather_pct", 2.0)) if spec else 2.0)
         self._on_feather()
         self._on_top()
+        maclink.start(self.root)  # macOS only: hidden while PhotoCraft is minimised or another program is in front
         self._fit_height(self._px(MIN_W))
         self._place_window()
         self._hide_until_placed()  # no first picture in the top left corner and then a jump (user 22.11.)
@@ -458,9 +468,7 @@ class App(
         self.b_reroll_icon = ttk.Button(self.b_reroll, **self._icons["reroll"], command=self.reroll_prompt)
         self.b_reroll_icon.pack(side="left")
         self.tt_reroll = Tooltip(self.b_reroll_icon, REROLL_TIP)
-        self.cb_reroll_every = ttk.Checkbutton(
-            self.b_reroll, text="Reroll every run", variable=self.v_reroll_every, style="Tight.TCheckbutton"
-        )  # the box 4 px closer to its text (user 9.12.)
+        self.cb_reroll_every = ttk.Checkbutton(self.b_reroll, text="Reroll every run", variable=self.v_reroll_every)
         self.cb_reroll_every.pack(
             side="left", padx=(self._keep(REROLL_GAP_PX), 0)
         )  # more room after ↻ (window test 1.12.)
@@ -612,6 +620,7 @@ class App(
         self.t_prompt = self._text(self.f_prompt, lines)
         self.t_prompt.configure(highlightcolor="#454545")  # no blue frame in focus either (user 20.11.)
         self._build_prompt_placeholder()
+        tab_leaves(self.t_prompt, held=lambda: getattr(getattr(self, "at_picker", None), "is_open", False))
         # fills its frame: with fill="x" only it was centred in a frame that still had the old height while the grip was
         # dragged, so its top edge jumped by half a line
         self.t_prompt.pack(side="left", fill="both", expand=True)
@@ -663,6 +672,7 @@ class App(
             neg_lines = NEG_LINES
         self.t_neg = self._text(self.neg_body, neg_lines)
         self.t_neg.pack(fill="x")
+        tab_leaves(self.t_neg)
         # SDXL: the same strip as under the prompt, the field's height is dragged (user 3.12.: "skalierbar wie positivprompt")
         self.grip_neg = ttk.Frame(
             self.neg_body, style="Grip.TFrame", height=self._px(GRIP_PX), cursor="sb_v_double_arrow"
@@ -787,7 +797,7 @@ class App(
         self.recipe_widgets = [items[0][1], items[1][1]]
         # (the "Prompt writer seed" row of 17.11. is gone: the seed is hidden, "Reroll prompt" in the LLM row draws a new one, 18.11.)
 
-        sm = ttk.Frame(self.adv_body)
+        sm = self.f_sampler = ttk.Frame(self.adv_body)
         sm.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(6, 0))
         sm.columnconfigure((1, 3), weight=1)
         self._adv_anchor["sampler"] = ttk.Label(sm, text="Sampler", style="Muted.TLabel")
@@ -853,6 +863,8 @@ class App(
         self._show_loras()
         self._show_negative()
 
+        self._build_vary_row(r)
+        self._build_background_row(r)
         self.f_scale = ttk.Frame(r)
         # the factor as four small switches (user 29.10.): the chosen one is orange; a new document is said in the tooltip
         scale_tip = "How much larger the result is. Upscale opens it as a new document."
@@ -871,7 +883,7 @@ class App(
                 style="Small.Toolbutton",
                 command=self._on_factor,
             )
-            rb.pack(side="left", padx=(0 if i == 0 else 4, 0))
+            rb.pack(side="left", padx=(0 if i == 0 else 4, 0), ipadx=bold_ipadx(f"{f}x"))
             Tooltip(rb, scale_tip)
             self.rb_scale[scale_text(f)] = rb
         # the Refine row (user 6.11.; since 22.11. shown only in the function Refine, the factors only in Upscale): the ready-made
@@ -885,10 +897,7 @@ class App(
             for i, var in enumerate(self.stage_vars)
         ]
         self.stage_row_tips = [Tooltip(cb, STAGE_TIP) for cb in self.stage_row_cbs]
-        self.sep_stage_row = ttk.Frame(self.f_scale, style="Sep.TFrame", height=1)
-        self.sep_stage_row.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(6, 2))
         self.f_stage_row.grid_remove()
-        self.sep_stage_row.grid_remove()
         self._stage_row_live = (
             False  # the row holds the stages of the running workflow (Upscale), not grey copies (Refine)
         )
@@ -906,7 +915,7 @@ class App(
         fk = self.f_creativity = ttk.Frame(self.f_scale)
         fk.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(4, 0))
         self._slider_row(fk)
-        lb = ttk.Label(fk, text="Creativity")
+        lb = self.lbl_creativity_name = ttk.Label(fk, text="Creativity")
         lb.grid(row=0, column=0, sticky="w")
         self.w_creativity = Slider(
             fk,
@@ -924,6 +933,21 @@ class App(
             Tooltip(w, CREATIVITY_TIP)
         self._on_creativity()
         fk.grid_remove()
+        # "Mix Source/New" in the main window for the modes with mix_max; the others have it in the Advanced settings
+        fm = self.f_mix = ttk.Frame(self.f_scale)
+        fm.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+        self._slider_row(fm)
+        self.lbl_mix_name = ttk.Label(fm, text="Mix Source/New")
+        self.lbl_mix_name.grid(row=0, column=0, sticky="w")
+        self.w_mix = Slider(
+            fm, scale=self.ui, variable=self.v_detail, command=self._on_detail, length=self._px(SLIDER_W)
+        )
+        self.w_mix.grid(row=0, column=1, sticky="e", padx=8)
+        self.lbl_mix = ValueBox(fm, self.w_mix, self._on_detail, factor=100)
+        self.lbl_mix.grid(row=0, column=2, sticky="e")
+        for w in (self.lbl_mix_name, self.w_mix):
+            Tooltip(w, MIX_TIP)
+        fm.grid_remove()
         self.f_scale.columnconfigure(0, weight=1)
         # MiniMax H3 Image (PLAN 2.0b, user 10.11.): one row (user 28.11.): "Size", a drop-down of the MP steps, and the tick
         # "Downsize to canvas" right beside it (off = a new document in the chosen size); only shown for a mode with gen_mp
@@ -1064,7 +1088,7 @@ class App(
         for w in (lb, cb_lm):
             Tooltip(
                 w,
-                "How the result is blended into your picture: soft (soft edge), hard (the selection as it is), none (the whole redrawn area).",
+                "How the result is blended into your picture: soft (soft edge), hard (the selection as it is), none (the whole area is redrawn).",
             )
 
         # "Original size": the picture goes to the model as large as it is (up to a number of megapixels) instead of at about
@@ -1121,6 +1145,7 @@ class App(
         self.lbl_context_go.grid(row=0, column=2, sticky="e")
         self.tt_context += [Tooltip(w, CONTEXT_TIP) for w in (lb, sc)]
         self._show_context()
+        self._build_smart_row(r)
         # Variants are part of Generate (user 29.10.): a narrow piece on its right, like a split button, grey like the function
         # and model chips (user 20.11., was blue); a click opens the choice 1 to 8. It shows "×n ▾", also at 1
         self.w_variants = ttk.Button(bf, style="Split.Pick.TButton", width=0, command=self._variants_menu)
@@ -1185,11 +1210,14 @@ class App(
             top, textvariable=self.v_pl, style="Muted.TLabel", anchor="w", justify="left"
         )  # the step, or the green word "Done"
         self.lbl_pl.pack(side="left")
+        self.tt_pl = Tooltip(self.lbl_pl, "")  # the whole step, only while it is shortened (_set_progress)
         self.v_pl_rest = tk.StringVar(value="")
         self.lbl_pl_rest = ttk.Label(
             top, textvariable=self.v_pl_rest, style="DoneRest.TLabel", anchor="w"
         )  # after "Done": seed, layers, time
         self.lbl_pl_rest.pack(side="left")
+        self.tt_pl_rest = Tooltip(self.lbl_pl_rest, "")  # the whole line, only while it is shortened (_set_rest)
+        row.bind("<Configure>", lambda e: self._set_rest(getattr(self, "_pl_rest_full", "")), add="+")
         self.pb = ttk.Progressbar(
             row, mode="determinate", maximum=1.0, style="Thin.Horizontal.TProgressbar"
         )  # half as high (user 16.11.)
@@ -1207,6 +1235,7 @@ class App(
             self.root, "", "", self._px(ERR_BADGE_PX), image=icons.error_badge(self._px(ERR_BADGE_PX))
         )
         self.lbl_err = ttk.Label(st, image=self._err_img, anchor="center")
+        self.lbl_todo = ttk.Label(st, **self._icon_opts("info", HINT_TEXT, px=HINT_ICON_PX, style="TLabel", hot=None))
         self.lbl_status = ttk.Label(
             st, textvariable=self.v_status, wraplength=self._px(MIN_W - 20), justify="left"
         )  # as wide as the lines above (user 13.11.; was 20 px short)
@@ -1217,6 +1246,9 @@ class App(
             self.lbl_err,
         ):  # a click on an error message clears it (user 12.11.); right-click Copy stays
             w.bind("<Button-1>", self._dismiss_error, add="+")
+            # the mouse on the message holds it (it would otherwise go by itself after a few seconds)
+            w.bind("<Enter>", lambda e: self._status_hover_set(True), add="+")
+            w.bind("<Leave>", lambda e: self._status_hover_set(False), add="+")
         # an empty status line takes no room (user 8.11., decision D: b): the frame stays packed as the anchor the preview and the
         # tabs are placed before, but 1 px high and without its gap; it opens again with the next message (_show_status_line)
         self.v_status.trace_add("write", lambda *a: self._show_status_line())
@@ -1228,7 +1260,9 @@ class App(
         )  # "● ComfyUI": green = connected, red = not (the dot in front, user 6.11.)
         self.lbl_conn.pack(side="left")
         # Refresh = a flat circle arrow beside the dot (user 30.10.); the page resets are "Save settings" / "Load defaults" (25.11.)
-        b_refresh = self.b_refresh = ttk.Button(foot, **self._icon_opts("refresh", px=GEAR_PX), command=self.refresh)
+        b_refresh = self.b_refresh = ttk.Button(
+            foot, **self._icon_opts("refresh", px=GEAR_PX), command=lambda: self.refresh(clicked=True)
+        )
         b_refresh.pack(side="left", padx=FOOT_REFRESH_PADX)
         Tooltip(
             b_refresh,
@@ -1245,7 +1279,7 @@ class App(
         self.b_menu.pack(side="right", padx=(6, 0))
         Tooltip(
             self.b_menu,
-            "More: save or copy the picture of PhotoCraft, batch processing, the last runs, reset the page.",
+            "More: save or copy the picture of PhotoCraft, batch processing, the last runs.",
         )
         # Cut out (user 30.11.: the scissors and Pick object became one window with the tabs BiRefNet, RMBG-2.0, SAM 3,
         # RMBG-3.0): left of the three dots; visually queue, scissors, three dots
@@ -1280,6 +1314,7 @@ class App(
         hostos.bind_shortcut(self.root, "<Control-Shift-s>", lambda e: (self.save_image(), "break")[1])
         for key in ("<Control-c>", "<Control-C>"):  # Copy canvas (user 29.11.); in a field Ctrl+C copies its text
             hostos.bind_shortcut(self.root, key, self._copy_key, add="+")
+        self._reset_bind_all()  # right-click "Reset to default" on the page settings
 
     def toggle_minimize(self):
         """The button in the header: minimised, the window shrinks to the header (title bar, header, the button); a second
@@ -1371,6 +1406,7 @@ class App(
         "Saves the visible image to your save folder. Folder, file name and format are set in the settings "
         "under Save image."
     )  # approved by the user 12.11.
+    OPEN_SAVE_FOLDER_TIP = "Opens the folder Save image saves to (set in the settings under Save image)."
     COPY_CANVAS_TIP = "Copies the visible image to the clipboard."  # the user's text, 21.11.
     # which functions a batch can run (user 27.11.: the tooltips say it; gui_batch.BATCH_WINDOW_MODES, not Sketch/Scribble)
     BATCH_OPEN_TIP = (
@@ -1398,6 +1434,7 @@ class App(
                 False,
                 SAVE_IMAGE_KEY,
             ),  # shortcuts right, smaller (user 29.11.)
+            ("Open save folder", "folder-open", self.open_save_folder, self.OPEN_SAVE_FOLDER_TIP, False),
             ("Copy canvas", "copy", self.copy_canvas, self.COPY_CANVAS_TIP, False, COPY_CANVAS_KEY),
             # the last runs (PLAN point 13, user 30.10.), in the menu since 24.11. evening (the queue took their place outside);
             # History and Load from image above the batch rows (G37, user 7.12.: "reihenfolge im menü passt")
@@ -1460,6 +1497,18 @@ class App(
 
         self.worker = threading.Thread(target=work, daemon=True)
         self.worker.start()
+
+    def open_save_folder(self):
+        """Shows the save folder of the settings in the file manager; a folder that does not exist yet is made first, so
+        the button works before the first save."""
+        folder = savefile.load_settings().folder
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            self._status(f"The save folder could not be made: {folder} ({e.strerror or e}).", error=True)
+            return
+        if not hostos.open_folder(folder):
+            self._status(f"The save folder could not be opened: {folder}", error=True)
 
     def save_image(self):
         """Save image (hamburger menu, Ctrl+Shift+S): what is visible in PhotoCraft's active picture as one file in the save folder
@@ -1773,8 +1822,18 @@ class App(
             self._raise_small(win)
             return
         win, body = self._small_window(CLOSE_RUN_TITLE, lambda: self._close_answer(None), at="beside", keys=False)
+        focus_frame(win)
         self._close_dlg = win
-        ttk.Label(body, text=CLOSE_RUN_ASK if run else CLOSE_SURE_ASK, style="SetText.TLabel").pack(anchor="w")
+        asks = [CLOSE_RUN_ASK] if run else []
+        if downloading := len(getattr(self, "_dl", ())):
+            asks.append(close_download_ask(downloading))
+        ttk.Label(
+            body,
+            text="\n".join(asks) or CLOSE_SURE_ASK,
+            style="SetText.TLabel",
+            wraplength=self._px(360),
+            justify="left",
+        ).pack(anchor="w")
         row = self._button_row(body)
         self.b_close_keep = ttk.Button(
             row, text=CLOSE_RUN_KEEP, style="SetAccent.TButton", command=lambda: self._close_answer(None)

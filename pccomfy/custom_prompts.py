@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 
 from . import config as cfgmod
+from .safefile import atomic_write_json
 
 MAX_ENTRIES = 100
 MAX_NAME = 40
@@ -85,8 +86,7 @@ def save(entries: list[dict]) -> bool:
     """Writes the list; False when the folder is not writable."""
     p = path()
     try:
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(entries[:MAX_ENTRIES], indent=2, ensure_ascii=False), encoding="utf-8")
+        atomic_write_json(p, entries[:MAX_ENTRIES], indent=2)
         return True
     except OSError:
         return False
