@@ -20,6 +20,10 @@ from typing import Callable
 CHUNK = 1 << 20
 SPACE_MARGIN = 100 * 1_000_000  # bytes that stay free besides the file itself
 TOKEN_HOSTS = ("huggingface.co",)
+BROKE_OFF = "The connection broke off; start again to go on where it stopped."
+WRITE_FAILED = (
+    "The drive is full or the file cannot be written. Free some space, then start again to go on where it stopped."
+)
 
 
 class DownloadError(Exception):
@@ -45,6 +49,26 @@ def free_space(path: str | Path) -> int:
     while not p.exists() and p.parent != p:
         p = p.parent
     return shutil.disk_usage(p).free
+
+
+def check_room(files: list) -> None:
+    """For downloads that run at the same time: ``files`` are (target, size) pairs, and those on one drive must fit
+    together. What is in a .part file is on the drive already."""
+    drives: dict = {}  # device -> [bytes still needed, a folder on it]
+    for target, size in files:
+        part = target.with_name(target.name + ".part")
+        have = part.stat().st_size if part.exists() else 0
+        folder = target.parent
+        while not folder.exists() and folder.parent != folder:
+            folder = folder.parent
+        drive = drives.setdefault(folder.stat().st_dev, [0, folder])
+        drive[0] += size - have if have <= size else size
+    for need, folder in drives.values():
+        free = free_space(folder)
+        if need + SPACE_MARGIN > free:
+            raise DownloadError(
+                f"Not enough free space: {need / 1e9:.1f} GB needed on this drive, {free / 1e9:.1f} GB free."
+            )
 
 
 def _host_ok(url: str, hosts: tuple) -> bool:
@@ -82,13 +106,13 @@ def _sha256(path: Path, progress: Callable | None, cancel: Callable | None) -> s
                 progress(done, total, "verifying")
 
 
-CHECK_STATES = ("ok", "damaged", "missing", "unknown")  # the result of a file in "Check files" (user 17.11.)
+CHECK_STATES = ("ok", "damaged", "missing", "unknown")  # the result of a file in "Find damaged files" (user 17.11.)
 
 
 def check_files(
     entries: list, progress: Callable[[int, int, str], None] | None = None, cancel: Callable[[], bool] | None = None
 ) -> list[dict]:
-    """ "Check files" of the settings window (user 17.11.): each entry is {"name", "path" (Path or None = not on the disk),
+    """ "Find damaged files" of the settings window (user 17.11.): each entry is {"name", "path" (Path or None = not on the disk),
     "sha256" (of models.json, "" = none known), "size" (0 = unknown), "note" (why no checksum applies, optional)}.
     Returns one dict per entry with "state" (CHECK_STATES) and "text". A file whose size already differs is damaged without
     hashing it; a file without a known checksum is not read at all. ``progress(done, total, name)`` counts bytes over all files
@@ -218,15 +242,18 @@ def download(
                     while True:
                         if cancel is not None and cancel():
                             raise Cancelled("Cancelled. The part that is loaded stays for a later resume.")
-                        block = resp.read(CHUNK)
+                        try:
+                            block = resp.read(CHUNK)
+                        except (urllib.error.URLError, OSError) as e:
+                            raise DownloadError(BROKE_OFF) from e
                         if not block:
                             break
                         fh.write(block)
                         done += len(block)
                         if progress is not None:
                             progress(done, total, "downloading")
-            except (urllib.error.URLError, OSError, ConnectionError) as e:
-                raise DownloadError("The connection broke off; start again to go on where it stopped.") from e
+            except OSError as e:  # open, write or close of the .part file; the network is caught at the read
+                raise DownloadError(WRITE_FAILED) from e
     got = part.stat().st_size
     if size and got != size:
         if got > size:

@@ -21,7 +21,7 @@ import sys
 import time
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
 CF_DIB = 8
@@ -477,7 +477,7 @@ def read_image(hwnd=0) -> Image.Image | None:
         if path is not None:
             with Image.open(path) as f:
                 f.load()
-                return f.copy()
+                return ImageOps.exif_transpose(f)
     except Exception:
         pass
     return None

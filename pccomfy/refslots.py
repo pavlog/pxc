@@ -13,9 +13,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageOps
 
-from . import clipboard, hostos
+from . import clipboard, colorprofile, exactfont, hostos
 
 REF_MP = 2.0  # "Send reference images in original size": the limit it starts with, per image (user 4.11.)
 REF_MAX_MP = 4.0
@@ -32,7 +32,7 @@ FILL_REF_HEAD = "Reference images (optional, max: {n})"  # the heading in Fill S
 # wie bei advanced settings"; closed at first, remembered; closed with an image the head says so, a new image opens it)
 FILL_REF_FOLD_TIP = "Show or hide the reference image. Optional: Fill also works without one."
 FILL_REF_COUNT = "1 image"
-CUT_NEEDS_FILE = "Needs birefnet.safetensors (optional): get it in the gear window, Models, Cut out & Preview."  # Cut out in a slot without the file (user 7.11.)
+CUT_NEEDS_FILE = "Needs birefnet.safetensors (optional): get it in the settings (gear), page Cut out & Preview."  # Cut out in a slot without the file (user 7.11.)
 BBOX_LABEL = "Place ref. image in selection (BBOX)"
 BBOX_CHECK_TIP = (
     "Draw a rectangular selection and put the reference in slot 1: it is placed exactly in your rectangle. "
@@ -178,6 +178,12 @@ class RefImage:
         return self.original is not None
 
 
+def _slot_picture(image: Image.Image) -> Image.Image:
+    """The picture a slot keeps: RGB or RGBA in sRGB, what the model and the screen expect."""
+    im = colorprofile.as_srgb(colorprofile.eight_bit(image))
+    return im.convert("RGBA") if im.mode not in ("RGB", "RGBA") else im.copy()
+
+
 @dataclass
 class RefSlots:
     """The reference images of one window and the model's limits. More images than the model has slots are kept (so a
@@ -207,14 +213,14 @@ class RefSlots:
             raise RefError("This model takes no reference images.")
         if len(self.items) >= self.max_refs:
             raise RefError(f"All {self.max_refs} reference slots are full. Remove one first.")
-        item = RefImage(image.convert("RGBA") if image.mode not in ("RGB", "RGBA") else image.copy(), name)
+        item = RefImage(_slot_picture(image), name)
         i = len(self.items) if index is None else max(0, min(index, len(self.items)))
         self.items.insert(i, item)
         return i
 
     def put(self, i: int, image: Image.Image, name: str = "") -> int:
         """A new picture in filled slot `i` (a drop onto it): its cut-out and description go, its place stays."""
-        self.items[i] = RefImage(image.convert("RGBA") if image.mode not in ("RGB", "RGBA") else image.copy(), name)
+        self.items[i] = RefImage(_slot_picture(image), name)
         return i
 
     def add_file(self, path, at: int | None = None) -> int:
@@ -224,6 +230,7 @@ class RefSlots:
             raise RefError(f"{p.name}: not a picture file.")
         with Image.open(p) as im:
             im.load()
+            im = ImageOps.exif_transpose(im)  # a phone photo: upright, as every viewer shows it
             if at is not None and 0 <= at < len(self.items):
                 return self.put(at, im, p.name)
             return self.add(im, p.name)
@@ -512,8 +519,19 @@ class RefSlotsMixin:
         slots = getattr(self, "refslots", None)
         return self._fill_ref() and slots is not None and bool(slots.active)
 
+    def _remove_needs_name(self) -> bool:
+        """Remove on a model that needs the object's name (Mode.remove_need_name) and the field is empty."""
+        box, mode = getattr(self, "t_prompt", None), getattr(self, "v_mode", None)
+        if box is None or mode is None or mode.get() != "remove":
+            return False
+        m = self._model()
+        spec = m.modes.get("remove") if m else None
+        return bool(spec is not None and spec.remove_need_name and not box.get("1.0", "end").strip())
+
     def _fill_ref_waiting(self) -> bool:
-        """An image is in Fill's slot but the prompt is empty: Generate waits (user 7.12.)."""
+        """An image is in Fill's slot but the prompt is empty, or Remove needs a name: Generate waits (user 7.12.)."""
+        if self._remove_needs_name():
+            return True
         try:
             return self._fill_ref_image() and not self.t_prompt.get("1.0", "end").strip()
         except Exception:
@@ -523,6 +541,8 @@ class RefSlotsMixin:
         """The message for it, with the image names in the model's form (user 15.12.)."""
         from . import models as _models
 
+        if self._remove_needs_name():
+            return _models.REMOVE_NEED_NAME
         m = self._refs_model()
         edit = hasattr(self, "fill_way_edit") and self.fill_way_edit()
         return to_style(
@@ -548,7 +568,7 @@ class RefSlotsMixin:
         if getattr(self, "f_refs", None) is not None:
             return
         import tkinter as tk
-        from tkinter import font as tkfont, ttk
+        from tkinter import ttk
         from .gui_common import ACCENT, BG, FG, MUTED, REF_NATIVE_TIP, Tooltip
 
         self.refslots = RefSlots()
@@ -583,7 +603,7 @@ class RefSlotsMixin:
         self.f_refsize = ttk.Frame(self.f_post)
         self.cb_refsize = ttk.Checkbutton(
             self.f_refsize,
-            text="Send ref. images in original size, up to",
+            text="Send references in original size, up to",  # with "images" the unit MP did not fit any more
             variable=self.v_ref_native,
             style="Muted.TCheckbutton",
         )
@@ -618,9 +638,7 @@ class RefSlotsMixin:
         )
         self.lbl_refdesc.pack(side="left", fill="x", expand=True)
         self.tt_refdesc = Tooltip(self.lbl_refdesc, "")  # the whole description
-        self._refdesc_font = tkfont.Font(
-            root=self.root, font=ttk.Style(self.root).lookup("TLabel", "font") or "TkDefaultFont"
-        )
+        self._refdesc_font = exactfont.make(ttk.Style(self.root).lookup("TLabel", "font") or "TkDefaultFont", self.root)
         self._ref_shown = None  # the slot item whose description spot XY shows
         self.lbl_refmsg = ttk.Label(
             self.f_refbody, text="", style="Hint.TLabel", wraplength=self._px(333 - 24), justify="left"
@@ -754,7 +772,7 @@ class RefSlotsMixin:
     EDIT_TABS = (
         ("edit", "Edit image"),
         ("multi", "Multi image edit"),
-        ("fill", "Fill selection"),
+        ("fill", "Fill Selection"),
         ("sketch", "Sketch to image"),
         ("scribble", "Scribble on photo"),
         ("refscribble", "Scribble with reference"),
@@ -952,18 +970,12 @@ class RefSlotsMixin:
         """A Sketch template was clicked: its whole text goes into the prompt field (one undo step), editable (user 10.11.);
         the tip under the prompt follows (Scribble on photo has its own). Reference at scribble names the reference the way
         the model does and shows its one slot (user 15.11.)."""
-        from . import models as _models
-
         if getattr(self, "v_sketch", None) is None:
             self._edtabs_ensure()
         if insert:
             self._written_for = ""  # a template: the upsampler runs again
         self.v_sketch.set(label)
-        m = self._refs_model()
-        texts = {
-            lb: (_models.ref_scribble_text(m.tag_style if m else "") if lb == _models.REF_SCRIBBLE_LABEL else text)
-            for lb, text, _t in _models.SCRIBBLE_PROMPTS
-        }
+        texts = self._scribble_texts()
         if insert and label in texts:
             t = self.t_prompt
             if str(t.cget("state")) != "disabled":
@@ -973,6 +985,18 @@ class RefSlotsMixin:
                 t.edit_separator()
             self._refs_update()  # the slot comes or goes with the chip
         self._update_prompt_hint()
+
+    def _scribble_texts(self) -> dict:
+        """Chip label -> the text it puts into the field, in the model's own words (Ideogram 4.6 adds the shadow
+        sentence)."""
+        from . import models as _models
+
+        m = self._refs_model()
+        spec = m.modes.get("scribble") if m is not None else None
+        return {
+            lb: (_models.ref_scribble_text(m.tag_style if m else "") if lb == _models.REF_SCRIBBLE_LABEL else text)
+            for lb, text, _t in (spec.prompts if spec is not None and spec.prompts else _models.SCRIBBLE_PROMPTS)
+        }
 
     def _written_active(self) -> bool:
         """Sketch with a prompt the upsampler wrote, loaded from the history (user 10.11., way A): it runs as it is, not

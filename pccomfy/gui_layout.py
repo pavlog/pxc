@@ -15,11 +15,54 @@ import copy
 import queue
 import threading
 import types
-import tkinter.font as tkfont
+import time
 
-from .gui_common import *  # noqa: F401,F403
+from .gui_common import (
+    ACCENT,
+    ADD_QUEUE_TEXT,
+    BG,
+    DISABLED,
+    FG,
+    GO_ROW_GAP_PX,
+    GO_STOP_RUN_TEXT,
+    GRIP_PX,
+    MUTED,
+    PANEL,
+    STOP_ALL_TIP,
+    STOP_BATCH_TEXT,
+    STOP_RUN_TIP,
+    BridgeError,
+    Path,
+    PhotoCraftError,
+    Slider,
+    ThinScrollbar,
+    Tooltip,
+    corner_grip,
+    font,
+    mono_font,
+    idle,
+    later,
+    focus_frame,
+    stay_above,
+    bold_ipadx,
+    tab_leaves,
+    tk,
+    ttk,
+    winlink,
+)
 from .gui_common import __all__ as _ALL  # noqa: F401
-from . import colorpick, config as cfgmod, hostos, jobqueue, layout as lay, manifest, spacing
+from . import (
+    colorpick,
+    colorprofile,
+    config as cfgmod,
+    exactfont,
+    hostos,
+    jobqueue,
+    layout as lay,
+    manifest,
+    savefile,
+    spacing,
+)
 from .gui_theme import SMALL_ICON_PX
 from .popmenu import PopMenu
 
@@ -69,7 +112,7 @@ LAYOUT_TPL_NAME = "Name of the template:"
 LAYOUT_MIN_TIP = "Minimise: only this header stays. Click again to show the Layout window."
 LAYOUT_UNMIN_TIP = "Show the Layout window again."
 # the hints inside the fields, worded like the KJNodes box editor (user 1.12. evening: no labels, the hint in the box)
-LAYOUT_TEXT_HINT = "Text to render (verbatim)"
+LAYOUT_TEXT_HINT = "Text to show exactly as written"
 LAYOUT_DESC_HINT = "Caption: what this box looks like"
 LAYOUT_STYLE_HINT = "Caption: how the words look (optional)"
 LAYOUT_TAGS_HINT = "Tags, comma separated (optional)"
@@ -102,7 +145,7 @@ LAYOUT_BOXCOL_FLUX3_TIP = (
 )
 # in the picker, under its title (user 15.12., before beside the swatch; G38, user 7.12.: "es muss klarer werden dass die voreingestellten farben keine auswirkung haben"); user 7.12.:
 # without a colour of its own the swatch shows the neon frame colour, which the model is not told; with one, it goes onto the object
-LAYOUT_BOXCOL_NOTE = "Has no effect on the picture until you choose a color"  # user 8.12. (G38), his words
+LAYOUT_BOXCOL_NOTE = "Has no effect on the picture until you choose a colour"  # user 8.12. (G38), his words
 LAYOUT_BOXCOL_NOTE_OWN = "This colour goes onto the object"
 LAYOUT_BOXCOL_NOTE_FLUX3 = "Flux 3 ignores the box colours"  # Flux 3: the swatch grey (user 4.12.)
 LAYOUT_BOXCOL_OFF = "#5c5c5c"  # the grey swatch at Flux 3
@@ -122,6 +165,8 @@ LAYOUT_TPL_LOAD = "Load (replaces everything)"
 LAYOUT_TPL_INSERT = "Insert its boxes only"
 LAYOUT_TPL_OVERWRITE = "Save current (overwrite)"
 LAYOUT_TPL_DELETE = "Delete template"
+LAYOUT_FILE_LOAD = "Load JSON file…"
+LAYOUT_FILE_SAVE = "Save JSON file…"
 LAYOUT_LIST_W = 204  # the box list's width (px before scaling); fixed since G100, 85 % of the old 240 (G133)
 LAYOUT_STRIP_W = 14  # the strip with the white arrow between the canvas and the list
 LAYOUT_STRIP_TIPS = {False: "Show the list of the boxes.", True: "Hide the list of the boxes."}  # by "is open"
@@ -173,8 +218,6 @@ class _EntryUndo:
     LIMIT = 100
 
     def __init__(self, entry, var):
-        import time
-
         self._time = time.monotonic
         self.entry, self.var = entry, var
         self.undo, self.redo = [], []
@@ -559,6 +602,7 @@ class LayoutWinMixin:
             lines = LAYOUT_PROMPT_LINES
         self.t_ly_prompt = self._text(body, lines)
         self.t_ly_prompt.pack(fill="x")
+        tab_leaves(self.t_ly_prompt)
         grip = self.f_ly_pgrip = ttk.Frame(
             body, style="Grip.TFrame", height=self._px(GRIP_PX), cursor="sb_v_double_arrow"
         )
@@ -721,7 +765,7 @@ class LayoutWinMixin:
                 style="Small.Toolbutton",
                 command=lambda: self._ly_field_changed("type"),
             )
-            rb.pack(side="left", padx=(0, self._px(2)), ipady=self._px(2))
+            rb.pack(side="left", padx=(0, self._px(2)), ipadx=bold_ipadx(lay.TYPE_LABELS[k]), ipady=self._px(2))
             Tooltip(rb, LAYOUT_TYPE_TIPS[k])
             self.rb_ly_types[k] = rb
         # the colour of the box in the same row (sixth round, user 1.12. evening: "es ist kein neuer knopf, der vorhandene soll
@@ -786,7 +830,7 @@ class LayoutWinMixin:
             fg=FG,
             insertbackground=FG,
             relief="flat",
-            font=("Consolas", 9) if hostos.IS_WINDOWS else ("DejaVu Sans Mono", 9),
+            font=mono_font(9),
             undo=True,
         )
         self.t_ly_json.pack(side="left", fill="both", expand=True)
@@ -816,9 +860,9 @@ class LayoutWinMixin:
         )
         Tooltip(self.b_ly_stop_all, STOP_ALL_TIP)
         self._ly_stops_shown = None
-        self._ly_pack_go((False, False))
-
         grip = self._ly_corner = corner_grip(win, MUTED, 10, self._px(9))  # macOS: drawn (G54)
+        grip.update_idletasks()  # its size reads 1 before that, and _ly_pack_go needs it
+        self._ly_pack_go((False, False))
         grip.place(relx=1.0, rely=1.0, x=-2, y=-1, anchor="se")
         grip.bind("<ButtonPress-1>", self._ly_grip_start)
         grip.bind("<B1-Motion>", self._ly_grip_move)
@@ -831,7 +875,7 @@ class LayoutWinMixin:
         hostos.bind_shortcut(
             cv, "<Control-ButtonPress-1>", lambda e: self._ly_down(e, cycle=False, draw=True)
         )  # like KJNodes (user 1.12.); Cmd+drag on macOS too
-        cv.bind("<Alt-ButtonPress-1>", lambda e: self._ly_down(e, cycle=True))
+        hostos.bind_alt_click(cv, lambda e: self._ly_down(e, cycle=True))
         cv.bind("<B1-Motion>", self._ly_drag)
         cv.bind("<ButtonRelease-1>", self._ly_up)
         cv.bind("<Motion>", self._ly_hover)
@@ -1371,7 +1415,7 @@ class LayoutWinMixin:
         """Keep `img` (a PIL picture) as the background: over black where it is see-through, at most LAYOUT_BG_MAX_SIDE."""
         from PIL import Image
 
-        im = img
+        im = colorprofile.as_srgb(img)
         self._ly_bg_size = tuple(img.size)  # the size of the picture in PhotoCraft it shows (_ly_bg_follow)
         if im.mode in ("RGBA", "LA", "P"):
             im = im.convert("RGBA")
@@ -1772,7 +1816,7 @@ class LayoutWinMixin:
         try:
             f = self.__dict__.get("_ly_chip_font")
             if f is None:
-                f = self._ly_chip_font = tkfont.Font(font=font(8, bold=True))
+                f = self._ly_chip_font = exactfont.make(font(8, bold=True))
             return int(f.measure(text)) + self._px(8)
         except (tk.TclError, RuntimeError, AttributeError, TypeError, ValueError):
             return self._px(7) * len(text) + self._px(8)
@@ -1799,7 +1843,7 @@ class LayoutWinMixin:
             lb.configure(state="normal")
             lb.delete("1.0", "end")
             try:  # wrapped lines start under the text, not under the ■
-                indent = int(tkfont.Font(font=lb.cget("font")).measure("■  "))
+                indent = int(exactfont.make(lb.cget("font")).measure("■  "))
             except Exception:
                 indent = self._px(14)
             for i, b in enumerate(boxes):
@@ -2384,10 +2428,11 @@ class LayoutWinMixin:
             return
         self._ly_stops_shown = stops
         gap = self._px(GO_ROW_GAP_PX)
+        clear = spacing.Keep(self._ly_corner.winfo_reqwidth() or 0)  # the corner grip stands free right of the button
         for b in (self.b_ly_stop_all, self.b_ly_stop_run, self.b_ly_generate):
             b.pack_forget()
         shown = [b for b, on in ((self.b_ly_stop_all, stops[1]), (self.b_ly_stop_run, stops[0])) if on]
-        self.b_ly_generate.pack(side="right", padx=(gap if shown else self._px(10), self._px(10)))
+        self.b_ly_generate.pack(side="right", padx=(gap if shown else self._px(10), clear))
         for i, b in enumerate(shown):  # packed from the right: Stop all next to Generate, Stop run left of it
             b.pack(side="right", padx=(self._px(10) if i == len(shown) - 1 else gap, 0))
 
@@ -2485,6 +2530,8 @@ class LayoutWinMixin:
         kw = {"scale": getattr(self, "ui", 1.0)}  # drawn like every other menu of the app (user 1.12.)
         menu = PopMenu(self._layout_win, **kw)
         menu.add_command(label=LAYOUT_TPL_SAVE, command=self._ly_save_as)
+        menu.add_command(label=LAYOUT_FILE_LOAD, command=self._ly_file_load)
+        menu.add_command(label=LAYOUT_FILE_SAVE, command=self._ly_file_save)
         menu.add_separator()
         named = lay.saved(cfgmod.get_setting)
         if not named:
@@ -2514,6 +2561,7 @@ class LayoutWinMixin:
             old.destroy()
         win, body = self._small_window(title, lambda: close(), at="menu")
         self._ly_ask_win = win
+        focus_frame(win)
         stay_above(win, self._layout_win)
 
         def close():
@@ -2618,6 +2666,47 @@ class LayoutWinMixin:
             self._ly_sel = 0 if got["boxes"] else None
             self._layout_set(got)
             self._ly_put_prompt(got.get("prompt", ""))
+
+    def _ly_file_ask(self, save: bool, **kw) -> str:
+        """The open or save dialog for a layout file, starting in the save folder."""
+        from tkinter import filedialog  # here, not at the top: the stubbed tkinter of some tests has no filedialog
+
+        ask = filedialog.asksaveasfilename if save else filedialog.askopenfilename
+        return ask(
+            parent=getattr(self, "_layout_win", None) or self.root,
+            filetypes=[("Layout JSON", "*.json"), ("All files", "*.*")],
+            initialdir=str(savefile.load_settings().folder),
+            **kw,
+        )
+
+    def _ly_file_load(self):
+        """Load JSON file… replaces the boxes like Load of a template; the prompt only when the file has one."""
+        chosen = self._ly_file_ask(False, title="Load layout")
+        if not chosen:
+            return
+        try:
+            got, prompt = lay.from_file_text(Path(chosen).read_text(encoding="utf-8-sig"))
+        except (OSError, UnicodeDecodeError, ValueError) as e:
+            self._status(f"{Path(chosen).name}: {e}", error=True)
+            return
+        self._ly_last_edit = None
+        self._ly_sel = 0 if got["boxes"] else None
+        self._layout_set(got)
+        if prompt is not None:
+            self._ly_put_prompt(prompt)
+        self._status(f"Layout loaded: {Path(chosen).name}")
+
+    def _ly_file_save(self):
+        """Save JSON file…: the layout and the main prompt, the same JSON Show JSON displays."""
+        chosen = self._ly_file_ask(True, title="Save layout", defaultextension=".json", initialfile="layout.json")
+        if not chosen:
+            return
+        try:
+            Path(chosen).write_text(lay.file_text(self._layout_get(), self._ly_prompt_now()), encoding="utf-8")
+        except OSError as e:
+            self._status(f"The layout could not be saved: {e.strerror or e}", error=True)
+            return
+        self._status(f"Layout saved: {Path(chosen).name}")
 
     def _ly_insert(self, name: str):
         """The template's boxes after the boxes there are (its canvas tags and its prompt are left out)."""

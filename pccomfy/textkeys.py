@@ -3,7 +3,8 @@
 With a Russian, Greek or other non-Latin keyboard layout Tk reports Ctrl+V as Ctrl+Cyrillic_em: none of the bindings for
 <Control-v> (Tk's own <<Paste>>, PxC's own Ctrl+C canvas copy, Ctrl+D in the Layout window …) fire. `install` binds
 <Control-KeyPress> on the tag "all" (it runs after the widget, class and window bindings, which have nothing for such a
-key) and sends the same press once more with the Latin letter of that key, so every binding works as with an English layout.
+key) and runs what is bound to Ctrl+the Latin letter of that key, so every shortcut works as with an English layout. The
+press itself cannot be sent again as Ctrl+V: Tk looks for a key that types "v", and a Russian layout has none.
 The letter comes from the key code: Windows reports the virtual key (VK_A … VK_Z = 65 … 90, the same on every layout),
 X11 (Linux, also XWayland) the hardware key of a PC keyboard. A key that types a character (AltGr+A gives "ą" on a Polish
 layout, AltGr is Ctrl+Alt on Windows) is left alone.
@@ -69,16 +70,36 @@ def latin_letter(keysym: str, keycode: int, char: str, windowing: str) -> str | 
     return None  # macOS: the Cmd twins of hostos.bind_shortcut; its key codes wait for a real Mac (mac.md M2)
 
 
+def _bound(w: tk.Misc, tag: str, seqs: list[str], virtual: list[str]) -> str:
+    """The script `tag` runs for the shortcut: its own binding on the key, else the one on a virtual event such as <<Paste>>."""
+    for name in seqs + virtual:
+        script = str(w.tk.call("bind", tag, name))
+        if script:
+            return script
+    return ""
+
+
 def translate(e, windowing: str):
-    """The <Control-KeyPress> binding: sends the press once more with the Latin letter of the key ("break" then)."""
+    """The <Control-KeyPress> binding: runs the bindings of Ctrl+the Latin letter of the key ("break" then). They are
+    copied to a virtual event of PxC's own, so Tk runs them in its usual order and one that says "break" ends it."""
     try:
         letter = latin_letter(e.keysym, int(e.keycode), e.char, windowing)
     except (TypeError, ValueError):
         return None
     if letter is None or isinstance(e.widget, str):
         return None
+    w = e.widget
+    if e.state & SHIFT:
+        letter = letter.upper()
+        seqs = [f"<Control-Shift-{letter}>", f"<Control-{letter}>"]
+    else:
+        seqs = [f"<Control-{letter}>"]
+    own = f"<<PxC-Control-{letter}>>"
     try:
-        e.widget.event_generate("<KeyPress>", keysym=letter.upper() if e.state & SHIFT else letter, state=e.state)
+        virtual = [v for v in w.event_info() if any(s.replace("Key-", "") in seqs for s in w.event_info(v))]
+        for tag in w.bindtags():
+            w.tk.call("bind", tag, own, _bound(w, tag, seqs, virtual))
+        w.event_generate(own, state=e.state)
     except tk.TclError:
         return None
     return "break"
@@ -92,12 +113,29 @@ def install(root: tk.Misc, menu_factory) -> None:
     except (AttributeError, tk.TclError):
         return  # a stand-in window of a test
     root.bind_all("<Control-KeyPress>", lambda e: translate(e, windowing), add="+")
+    if (
+        windowing == "x11"
+    ):  # Tk's Emacs habit there: Ctrl+A goes to the start of the line; the field menu says Select all
+        for key in ("<Control-Key-a>", "<Control-Lock-Key-A>"):
+            root.event_delete("<<LineStart>>", key)
+            root.event_add("<<SelectAll>>", key)
+        root.bind_class("Text", "<<Paste>>", paste_over)
     for cls in FIELD_CLASSES + ("Label",):  # Label: the grey placeholder that lies over an empty field (G86)
         hostos.bind_right_click(root, lambda e: field_menu(e, menu_factory), add="+", cls=cls)
     root.bind_class("Text", "<Double-Button-1>", trim_word_selection, add="+")  # after Tk's own word selection
     root.bind_class("Text", "<B1-Motion>", _trim_word_drag, add="+")
     root.bind_class("Text", "<<Copy>>", copy_text)  # in place of tk_textCopy / tk_textCut
     root.bind_class("Text", "<<Cut>>", cut_text)
+
+
+def paste_over(e) -> None:
+    """X11: a paste takes the place of the marked text, as everywhere else; Tk's own leaves it there and adds to it."""
+    w = e.widget
+    if isinstance(w, str):
+        return
+    if _editable(w) and w.tag_ranges("sel") and _clipboard_text(w):
+        w.delete("sel.first", "sel.last")
+    w.tk.call("tk_textPaste", w)
 
 
 def trim_word_selection(e) -> None:
@@ -250,5 +288,10 @@ def field_menu(event, menu_factory):
         menu.add_command(label=label, accelerator=acc, command=cmd, state="normal" if on else "disabled")
     menu.add_separator()
     menu.add_command(label="Select all", accelerator=hostos.key_label("Ctrl+A"), command=lambda: select_all(w))
+    reset = getattr(w, "reset_entry", None)  # a page setting (gui_reset.py): (enabled, command)
+    if reset is not None:
+        enabled, cmd = reset()
+        menu.add_separator()
+        menu.add_command(label="Reset to default", command=cmd, state="normal" if enabled else "disabled")
     menu.tk_popup(event.x_root, event.y_root)
     return "break"

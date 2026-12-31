@@ -39,10 +39,11 @@ class Mode:
         0.0  # Upscale: the largest factor this model is offered for (0 = all four; the others are greyed out)
     )
     scales: tuple = ()  # Upscale: only exactly these factors are offered (Kandinsky); () = see max_scale
-    picture_only: bool = (
-        False  # the model takes the picture and nothing else: no prompt, seed, steps, LoRA or Mix, and one
-    )
+    picture_only: bool = False  # the model takes the picture and nothing else: no prompt, seed, steps or LoRA, and one
     # result per run, because the same picture gives the same result (Kandinsky, 15.12.)
+    mix_max: float = (
+        0.0  # "Mix Source/New" in the main window, up to this share of the new image; 0 = Advanced settings
+    )
     stage_row: bool = (
         False  # Upscale: its stages sit in one row between "Upscale factor" and "Refine" (grey while Refine is on)
     )
@@ -87,6 +88,7 @@ class Mode:
     blend_blur: bool = (
         False  # "flat" with the selection strongly blurred instead of one colour (Fibo, G85 user 14.12.: 12 of 12)
     )
+    blend_preserve: bool = False  # "flat" with BLEND_PRESERVE in every variant (Ideogram 4.6), not in every second
     blend_grey: bool = (
         False  # "flat" as way M3 (MiniMax, 15.12.: 12 of 12): the selection mid grey, no red outline, the
     )
@@ -97,12 +99,19 @@ class Mode:
     )
     # (user 8.12.: "die weiche kante bei flux 3 auch wie bei qwen machen ... auf jeden fall
     # umkehrbar"); False = the edge from 10 % inside (imaging.blend_mask, till 8.12.)
+    remove_magic: bool = False  # Remove with a name: no red mark, the writer runs (Ideogram 4.6, probe 19.12.)
+    remove_need_name: bool = (
+        False  # Remove: Generate waits for the object's name (an empty field is Fill Selection's job)
+    )
     remove_fix: bool = False  # Remove: the shift and tone the model drew around the selection are taken back (kanten-1B, user 8.12.: all four editors; Flux 2 after its probe, 10 of 11 good against 8)
     # into the surroundings (bridge.blend_request); "" = the field needs a text
     writer_always: bool = (
         False  # the prompt writer always runs, no Enhance tick, only "Reroll prompt" (as in Sketch and
     )
     # Scribble); Ideogram Text to image (user 30.11.: it reads only JSON, "schreiber an")
+    vary: tuple = ()  # Vary Image: the denoise of Subtle and Strong (rated in blind rounds, docs/plan/vary.md)
+    writer_tick: bool = False  # Sketch with the Enhance tick instead of the always-running writer; it starts at
+    # settings["enhance"] on every visit (Ideogram 4.6: both ways drew 4 of 4 sketches, without the Magic Prompt faster)
 
 
 @dataclass(frozen=True)
@@ -162,9 +171,8 @@ FIBO_REFINE = "relight the scene to natural lighting"  # Fibo Refine's old promp
 # Fill and Remove (G35, user 7.12.): no tip line under the prompt, the grey placeholder in the empty field is the tip, the same
 # scheme for both: what to do with the selection, in a few words. (Fill Selection will get three forms later: empty = blend in,
 # a text = the object from the text, text + reference = the object from the reference; the placeholder follows the form.)
-FILL_EMPTY_PLACEHOLDER = (
-    "Describe what to add, or leave empty to blend in"  # Fill "Add something new" (user 7.12., 15.12.)
-)
+# Fill "Add something new"
+FILL_EMPTY_PLACEHOLDER = "Describe what to add, or leave empty to fill with the surroundings"
 FILL_EDIT_PLACEHOLDER = (
     "Describe what to change (e.g. “make the table marble”)"  # Fill "Edit what's there" (user 15.12.)
 )
@@ -174,16 +182,27 @@ REMOVE_PLACEHOLDER = "Name what to remove (e.g. “car”)"  # grey in the empty
 MULTI_EDIT_TIP = "Type @ in the prompt to pick from your reference images"
 # Multi image edit is experimental (the flask in the Edit list, user 5.12. after T1): in its tab tooltip
 MULTI_EXPERIMENTAL = "Experimental: best with one reference image per edit."
-EDIT_TIP = "Tip: Prompt Templates has ready-made edits."  # the same for every model (user 3.11.); since 5.12. only a short pointer to the styles (user: the example was too long and too concrete; tips go to the README)
+EDIT_TIP = "Prompt Templates has ready-made edits."  # the same for every model (user 3.11.); since 5.12. only a short pointer to the styles (user: the example was too long and too concrete; tips go to the README)
 # Krea 2 / MOSS Expand (wording chosen by the user 29.10.; A/B test docs/tests/krea-moss-expand-ab.md)
 EXPAND_DESCRIBE_TIP = (
     "This model needs a prompt: describe the surroundings only (place, light, style), not the main subject. "
     "Describe writes one for you."
 )
+# Upscale with Ideogram 4.6: the sentence the restore LoRA was trained on, word for word
+IDEOGRAM_RESTORE = (
+    "RSTRX. Restore this image to high quality: make it sharp, remove blur, noise and compression artifacts, and bring "
+    "back natural fine detail and texture. Keep the content and colors unchanged."
+)
+IDEOGRAM_RESTORE_TIP = "Keep RSTRX in the prompt: it is the trigger word of the restore LoRA."
 # Upscale has no tip under the prompt since 12.11. (user, after the P8 round): the old advice "Add a short description of
 # your image in front of the default prompt" helped nowhere, and with tiles it put objects into tiles
 # (docs/tests/p8-upscale-prompt-ergebnis.md: all 7 "object doubled or made up" came with a description)
+UPSCALE_MIX_MAX = 0.8  # Flux 3 Upscale: the pure result was too hard in 4 of 6 photos
 REFINE_TIP = "Refine Image keeps the size and redraws fine detail."  # Refine, every model (user 3.11.; description advice dropped 12.11.)
+VARY_TIP = "PxC first writes a description of your picture, then makes the variation from it."
+VARY_PLACEHOLDER = "Leave empty: PxC describes your picture"
+BACKGROUND_TIP = "Your subject is cut out and stays as it is. It gets a layer of its own above the new background."
+BACKGROUND_PLACEHOLDER = "Describe the new background, e.g. a snowy winter forest"  # chosen by the user 22.12.
 T2I_TIP = "A new image is added to the canvas."  # user 3.11.
 LAYOUT_TIP = (
     "Describe the whole scene and its style here; draw where things go with Draw layout."  # LB1, wording to be approved
@@ -207,6 +226,15 @@ SKETCH_SCRIBBLE = (
     "Replace the coloured scribbles with " + SKETCH_MARK + ", realistic and matching the light and perspective of "
     "the photo. Remove every scribble line and keep everything else unchanged."
 )
+# Ideogram 4.6 drew no shadow under objects on the ground; the shadow sentence with its exception in the last sentence
+# gave both ground objects one (probe docs/plan/ideogram-46.md, "Schatten-Probe"). Until the Scribble templates
+# (docs/plan/scribble-prompt-templates.md) only Ideogram gets it: the others are not probed with it.
+IDEOGRAM_SCRIBBLE = (
+    "Replace the coloured scribbles with " + SKETCH_MARK + ", realistic and matching the light and perspective of "
+    "the photo. Where it touches the ground, it casts a natural shadow that matches the direction and softness of the "
+    "light in the photo. Remove every scribble line and keep everything else unchanged, except the shadow it casts."
+)
+SCRIBBLE_TEXTS = (SKETCH_SCRIBBLE, IDEOGRAM_SCRIBBLE)  # a model change swaps one for the other, keeping the subject
 SCRIBBLE_LABEL = (
     "Scribble on photo"  # the template that finds the scribble and changes only the place around it (scribble.py)
 )
@@ -248,16 +276,20 @@ SCRIBBLE_PROMPTS = (
         "place around them changes.",
     ),
 )
+IDEOGRAM_SCRIBBLE_PROMPTS = ((TEXT_SCRIBBLE_LABEL, IDEOGRAM_SCRIBBLE, SCRIBBLE_PROMPTS[0][2]),) + SCRIBBLE_PROMPTS[1:]
 
 
 # Fill Selection with a reference image (FR1, user 7.12.): one image under the prompt for these models (FR0: Qwen and
 # Flux 2 with the red outline, Flux 3 with the P2 sentence; not Fibo, which repaints the whole picture). With an image the
 # prompt is needed and names it by its tag; Generate waits for it.
 FILL_REF_KEYS = ("qwen", "flux2", "flux3", "ideogram46", "minimax")  # MiniMax: user 15.12., "Ja, freischalten"
-FILL_REF_PLACEHOLDER = "Say what to do with the image, e.g. “place the cup from {tag} on the table” (type @ to pick it)"  # user 7.12. (nr. 3)
-FILL_REF_NEED_PROMPT = "Add a prompt first"  # Generate with an image and an empty field (user 7.12.)
+FILL_REF_PLACEHOLDER = "Say what to do with the reference image, e.g. “place the cup from {tag} on the table” (type @ to pick it)"  # user 7.12. (nr. 3)
+REMOVE_NEED_NAME = "Name what to remove first, e.g. “car”."  # Remove with remove_need_name and an empty field
+FILL_REF_NEED_PROMPT = "Type a prompt first"  # Generate with an image and an empty field (user 7.12.)
 # the message for it (user 15.12.), the image names in the model's form (refslots.to_style)
-FILL_REF_SAY_WHAT = "Say what to do with the image, e.g. “place the vase from image 2 on the table in image 1”."
+FILL_REF_SAY_WHAT = (
+    "Say what to do with the reference image, e.g. “place the vase from image 2 on the table in image 1”."
+)
 # the same with "Edit what's there" (G99, user 15.12.: "etwas mit replace und den tags von refbild und canvasbild"): grey in the
 # empty field and as the message
 FILL_EDIT_REF_SAY_WHAT = (
@@ -378,12 +410,14 @@ STOCK_PROMPTS = {
     FLUX3_DEFAULT,
     FLUX3_RESTORE,
     QWEN_UPSCALE_DEFAULT,
+    IDEOGRAM_RESTORE,
     RELIGHT_NEUTRAL,
     RELIGHT_STUDIO,
     FIBO_REFINE,
     SKETCH_PHOTO,
     SKETCH_ILLUSTRATION,
     SKETCH_SCRIBBLE,
+    IDEOGRAM_SCRIBBLE,
 }  # texts the window may replace when the mode changes
 # the same templates with the mark used until 21.11. (a page or run saved before): still stock texts
 STOCK_PROMPTS |= {
@@ -455,6 +489,7 @@ QWEN = Model(
             dict(_SOFT, base_res=1024, context=0.4, turbo=False, feather_pct=8.0),
             remove_text=True,
             remove_fix=True,
+            remove_need_name=True,
         ),
         # native 2K upscale: no upscaler node and no LoRA, 25 steps; the result is about the scale factor times the picture, up to 16 MP
         "upscale": Mode("qwen-image-21-upscale.json", dict(scale=1.5, turbo=False, context=0.0), QWEN_UPSCALE_DEFAULT),
@@ -462,6 +497,20 @@ QWEN = Model(
         # as it is)
         "refine": Mode(
             "qwen-image-21-refine.json", dict(turbo=False, context=0.0), QWEN_KEEP_COLORS, prompt_tip=REFINE_TIP
+        ),
+        "vary": Mode(
+            "qwen-image-21-t2i.json",
+            {
+                "native": True,
+                "base_res": 1024,
+                "turbo": False,
+                "layer_mask": "none",
+                "enhance": False,
+                "vary": "subtle",
+            },
+            prompt_tip=VARY_TIP,
+            run_as="txt2img",
+            vary=(0.6, 0.85),
         ),
     },
     requires=(
@@ -480,6 +529,13 @@ FLUX2 = Model(
             "flux2-klein-t2i.json",
             dict(native=True, base_res=1024, layer_mask="none", enhance=False),
             prompt_tip=T2I_TIP,
+        ),
+        "vary": Mode(
+            "flux2-klein-t2i.json",
+            {"native": True, "base_res": 1024, "layer_mask": "none", "enhance": False, "vary": "subtle"},
+            prompt_tip=VARY_TIP,  # 4 steps: only 0.5 and 0.75 differ from each other
+            run_as="txt2img",
+            vary=(0.5, 0.75),
         ),
         "edit": Mode("flux2-klein-edit.json", dict(base_res=1024, layer_mask="none"), prompt_tip=EDIT_TIP),
         "multi_edit": Mode(
@@ -544,6 +600,13 @@ FLUX3 = Model(
             dict(native=True, base_res=1536, layer_mask="none", enhance=False),
             prompt_tip=T2I_TIP,
         ),
+        "vary": Mode(
+            "flux3-klein-t2i.json",
+            {"native": True, "base_res": 1536, "layer_mask": "none", "enhance": False, "vary": "subtle"},
+            prompt_tip=VARY_TIP,
+            run_as="txt2img",
+            vary=(0.5, 0.7),
+        ),
         # Layout to Image (LB2b, user 3.12.: "A bauen"): the Text to image graph and start values, the KJNodes FLUX.3 builder
         # in front of the text encoder, the writer off (probe LB2a: A 6 of 6 good, as good as with the writer, 3x faster)
         "layout": Mode(
@@ -597,9 +660,16 @@ FLUX3 = Model(
             "flux3-klein-upscale.json",
             dict(scale=1.5, turbo=True, stage_on=False, stage2_on=True, context=0.0, detail=0.7),
             FLUX3_DEFAULT,
+            mix_max=UPSCALE_MIX_MAX,
         ),
         # Refine with the Restore LoRA of Upscale (0.5, the switch "Restore LoRA", on; user 22.11.: round 3, 4 of 6 against 0)
-        "refine": Mode("flux3-klein-refine.json", dict(turbo=True, context=0.0), FLUX3_RESTORE, prompt_tip=REFINE_TIP),
+        "refine": Mode(
+            "flux3-klein-refine.json",
+            dict(turbo=True, context=0.0),
+            FLUX3_RESTORE,
+            prompt_tip=REFINE_TIP,
+            mix_max=1.0,
+        ),
     },
     requires=(
         "flux3-image-klein-int8-convrot.safetensors",
@@ -673,6 +743,13 @@ KREA2 = Model(
             dict(native=True, base_res=1024, layer_mask="none", enhance=False),
             prompt_tip=T2I_TIP,
         ),
+        "vary": Mode(
+            "krea2-turbo-t2i.json",
+            {"native": True, "base_res": 1024, "layer_mask": "none", "enhance": False, "vary": "subtle"},
+            prompt_tip=VARY_TIP,
+            run_as="txt2img",
+            vary=(0.4, 0.5),
+        ),
     },
     requires=(
         "krea2_turbo_int8_convrot.safetensors",
@@ -696,7 +773,18 @@ PARKED_EXPAND = {
         "moss-image-inpaint.json", _MOSS_INPAINT, prompt_tip=EXPAND_DESCRIBE_TIP, describe=True
     ),  # Inpainting v10 with the plugin's cut-out
 }
-# their graph files stay in the workflows folder but are not offered in the Workflow list: picked there they counted as a
+# Replace Background with Flux 3: with some seeds it paints parts of the subject at another place, and they show double
+# behind the original. What was tried and what comes next: docs/plan/hintergrund-ersetzen.md, "Flux 3 geparkt". To bring
+# it back: this mode into FLUX3.modes and `manifest.PARKED_BACKGROUND` into its tab.
+PARKED_BACKGROUND = {
+    "flux3": Mode(
+        "flux3-klein-edit.json",
+        {"base_res": 1536, "layer_mask": "none", "enhance": False},
+        prompt_tip=BACKGROUND_TIP,
+        run_as="edit",
+    ),
+}
+# The graph files of PARKED_EXPAND stay in the workflows folder but are not offered in the Workflow list: picked there they counted as a
 # workflow of your own ("Image -> image" appeared, user 29.10.)
 PARKED_WORKFLOWS = {
     m.workflow for m in PARKED_EXPAND.values()
@@ -708,6 +796,13 @@ FIBO = Model(
     {
         "txt2img": Mode(
             "fibo2-t2i.json", dict(native=True, base_res=1224, layer_mask="none", enhance=False), prompt_tip=T2I_TIP
+        ),
+        "vary": Mode(
+            "fibo2-t2i.json",
+            {"native": True, "base_res": 1224, "layer_mask": "none", "enhance": False, "vary": "subtle"},
+            prompt_tip=VARY_TIP,
+            run_as="txt2img",
+            vary=(0.6, 0.8),
         ),
         "edit": Mode("fibo2-edit.json", dict(base_res=1024, layer_mask="none", enhance=False), prompt_tip=EDIT_TIP),
         # no Multi image edit (user 5.12.): T1 gave 1 of 14 clean, Fibo paints the whole picture anew
@@ -800,6 +895,15 @@ MINIMAX = Model(
             prompt_tip=MINIMAX_T2I_TIP,
             steps_tip=MINIMAX_STEPS_TIP,
         ),
+        # drawn at 4 MP as rated, scaled to the canvas: a layer like the variation of every other model
+        "vary": Mode(
+            "minimax-h3-image-t2i.json",
+            {**MINIMAX_EDIT, "native": True, "vary": "subtle"},
+            prompt_tip=VARY_TIP,
+            steps_tip=MINIMAX_STEPS_TIP,
+            run_as="txt2img",
+            vary=(0.5, 0.7),
+        ),
         # Edit and Multi image edit (step 4, user 11.11.): the size row as in Text to image, "Downsize to canvas" starts ON (a
         # layer in the canvas like every edit model; off = a new document in the chosen size)
         "edit": Mode(
@@ -877,8 +981,8 @@ MINIMAX = Model(
     # live preview without the TAE file (11.11.): an older 2D taeh3.safetensors in vae_approx is not recognised by ComfyUI 0.45,
     # its preview then stops KSampler ("'NoneType' object has no attribute 'show_progress_bar'"); latent2rgb never loads it
     preview="latent2rgb",  # <Picture 1> is the picture, the references follow (<Picture 2> ...)
-    enhance_off=("multi_edit", "inpaint"),
-)  # user 16.12.: Enhance only in Text to image and Edit image (both rated)
+    enhance_off=("inpaint",),
+)  # Enhance only where a blind test covered it
 
 # Ming Image 0.2 Design (MI2, user 30.11.; docs/archiv/ming-image.md): a design model (posters, UI, text in the picture), core
 # nodes only. The graphs follow the official templates as probed on PC B (MI1, 6 of 6 good): 12 steps simple, ModelSamplingFlux
@@ -921,6 +1025,21 @@ ZIMAGE = Model(
             dict(native=True, native_mp=4.0, base_res=1024, layer_mask="none", enhance=False),
             prompt_tip=T2I_TIP,
             steps_tip=ZIMAGE_STEPS_TIP,
+        ),
+        "vary": Mode(
+            "z-image-t2i.json",
+            {
+                "native": True,
+                "native_mp": 4.0,
+                "base_res": 1024,
+                "layer_mask": "none",
+                "enhance": False,
+                "vary": "subtle",
+            },
+            prompt_tip=VARY_TIP,
+            steps_tip=ZIMAGE_STEPS_TIP,
+            run_as="txt2img",
+            vary=(0.4, 0.6),  # chosen by eye after the probe of 24.12., the blind rating is open
         ),
     },
     requires=(
@@ -983,6 +1102,19 @@ IDEOGRAM46 = Model(
     {
         "txt2img": Mode("ideogram46-t2i.json", dict(native=True, base_res=1024, layer_mask="none"), prompt_tip=T2I_TIP),
         "edit": Mode("ideogram46-edit.json", dict(base_res=1024, layer_mask="none"), prompt_tip=EDIT_TIP),
+        "background": Mode(
+            "ideogram46-edit.json",
+            {"base_res": 1024, "layer_mask": "none", "enhance": False},
+            prompt_tip=BACKGROUND_TIP,
+            run_as="edit",
+        ),
+        "vary": Mode(
+            "ideogram46-t2i.json",
+            {"native": True, "base_res": 1024, "layer_mask": "none", "enhance": False, "vary": "subtle"},
+            prompt_tip=VARY_TIP,
+            run_as="txt2img",
+            vary=(0.5, 0.7),
+        ),
         # Fill Selection (user 9.12.: "Flux 3 + leeres Feld"): the Edit graph on the crop with the red outline, Flux 3's values
         # (1536, Edge feather 10 %; Context 0.5 since 15.12., way K's crop, user: A; not its box <obj_1>, a Flux 3 syntax), an empty field blends in flat like Qwen
         # (Flux 3's denoise blend needs its own graph); probe 9.12.: 5 of 5 objects good, the empty field clean
@@ -990,6 +1122,7 @@ IDEOGRAM46 = Model(
             "ideogram46-edit.json",
             dict(_SOFT, base_res=1536, context=0.5, feather_pct=10.0),
             fill_empty="flat",
+            blend_preserve=True,
             fill_flat=True,
             fill_edge_strips=True,
             fill_edit_writer=True,
@@ -1007,9 +1140,9 @@ IDEOGRAM46 = Model(
             run_as="txt2img",
         ),
         # user 10.12. after the probe of 37 runs: Multi image edit (3 of 3), Fill with a reference image (4 of 4, the Fill
-        # values above), Remove (Qwen's sentence with the typed name; Flux 3's values, 1536, as Fill) and Expand with
-        # Context 100 % (40 % left the margin empty); the reference images go into ReferenceMultiLatent and the Magic
-        # Prompt (pc:ref slots of the Edit graph, dropped when empty). Image to image is Text to image's Denoise.
+        # values above), Remove (Qwen's sentence with the typed name; Flux 3's values, 1536, as Fill);
+        # the reference images go into ReferenceMultiLatent and the Magic Prompt (pc:ref slots of the Edit
+        # graph, dropped when empty). Image to image is Text to image's Denoise.
         "multi_edit": Mode(
             "ideogram46-edit.json", dict(base_res=1024, layer_mask="none"), run_as="edit", prompt_tip=MULTI_EDIT_TIP
         ),
@@ -1018,10 +1151,38 @@ IDEOGRAM46 = Model(
             dict(_SOFT, base_res=1536, context=0.4, feather_pct=8.0),
             remove_text=True,
             remove_fix=True,
+            remove_magic=True,
+            remove_need_name=True,
         ),
-        "outpaint": Mode(
-            "ideogram46-edit.json", dict(base_res=1024, context=1.0, layer_mask="soft")
-        ),  # soft mask: only the new area is returned
+        # Expand with ausboss' outpaint LoRA at 0.5 (probe 27.12.: a white margin came back white in 2 of 2 runs without
+        # it, the grey one was filled in 8 of 8 with it); soft mask: only the new area is returned
+        "outpaint": Mode("ideogram46-outpaint.json", {"base_res": 1024, "context": 1.0, "layer_mask": "soft"}),
+        # The restore LoRA at strength 1.0, tiles from 4 MP on, no Refine (docs/plan/ideogram-upscale.md)
+        "upscale": Mode(
+            "ideogram46-upscale.json",
+            {"scale": 1.5, "context": 0.0, "layer_mask": "none", "enhance": False},
+            IDEOGRAM_RESTORE,
+            prompt_tip=IDEOGRAM_RESTORE_TIP,
+        ),
+        # Sketch to image and Scribble on photo (probe 19.12., docs/plan/ideogram-46.md): the Edit graph like MiniMax.
+        # Sketch: the Magic Prompt as a tick, off at the start (4 of 4 good either way, 22 s against 34 s);
+        # Scribble: always on (without it 0 of 4, with it 3 of 4). Scribble with reference is not probed: not offered.
+        "sketch": Mode(
+            "ideogram46-edit.json",
+            {"base_res": 1024, "layer_mask": "none", "enhance": False},
+            prompt_tip=SKETCH_TIP,
+            run_as="edit",
+            writer_tick=True,
+        ),
+        "scribble": Mode(
+            "ideogram46-edit.json",
+            {"base_res": 1024, "layer_mask": "none"},
+            IDEOGRAM_SCRIBBLE,
+            IDEOGRAM_SCRIBBLE_PROMPTS,
+            SCRIBBLE_TIP,
+            run_as="edit",
+            ref_scribble=False,
+        ),
     },
     requires=(
         "ideogram_4.6_int8_convrot.safetensors",
@@ -1035,7 +1196,7 @@ IDEOGRAM46 = Model(
 
 # Kandinsky ImageSR 2.0 (user 15.12.: a model of its own for Upscale and, at 1x, Refine Image, no step before another model;
 # docs/plan/kandinsky-sr.md). One step, no prompt and no seed: the window shows the factor and Creativity. Nodes, files and
-# factors: kandinsky.py. No live preview: the pack sends none.
+# factors: kandinsky.py.
 KANDINSKY_TIP = "Needs no prompt: it works from the picture alone."
 KANDINSKY = Model(
     kandinsky.KEY,
@@ -1046,6 +1207,7 @@ KANDINSKY = Model(
             dict(
                 scale=kandinsky.SCALE_START,
                 creativity=kandinsky.CREATIVITY_START,
+                detail=kandinsky.MIX_START,
                 layer_mask="none",
                 enhance=False,
                 context=0.0,
@@ -1053,6 +1215,7 @@ KANDINSKY = Model(
             prompt_tip=KANDINSKY_TIP,
             scales=kandinsky.SCALES,
             picture_only=True,
+            mix_max=1.0,
         ),
         # the same graph at x1: the bridge runs Refine at factor 1 (user 15.12. evening: "das sollte gehen auf 1x")
         "refine": Mode(
@@ -1060,11 +1223,12 @@ KANDINSKY = Model(
             dict(creativity=kandinsky.CREATIVITY_START, layer_mask="none", enhance=False, context=0.0),
             prompt_tip=KANDINSKY_TIP,
             picture_only=True,
+            mix_max=1.0,
         ),
     },
     requires=(
         kandinsky.STANDARD,
-        *kandinsky.BUNDLE_FILES,
+        kandinsky.VAE,
     ),  # the model files this tab needs (details per mode: manifest.py)
     preview="latent2rgb",
 )

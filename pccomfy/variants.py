@@ -99,7 +99,7 @@ VARIANTS: tuple[Variant, ...] = (
         "minimax_h3_image_pruned_int8_convrot.safetensors",
         "MiniMax H3 Image w4a8",
     ),
-    # Kandinsky ImageSR 2.0: the file that is not the standard one, INT8 since W4A8 is the standard (15.12.)
+    # Kandinsky ImageSR 2.0: the file that is not the standard one
     Variant(
         kandinsky.OTHER,
         kandinsky.STANDARD,
@@ -128,13 +128,13 @@ def get(name: str) -> Variant | None:
 
 
 def unet_names(graph: dict) -> list[str]:
-    """The diffusion model files a workflow loads (UNETLoader, Kandinsky's own loader)."""
+    """The diffusion model files a workflow loads (UNETLoader)."""
     nodes = [n for n in graph.values() if isinstance(n, dict)]
     return [
         n["inputs"]["unet_name"]
         for n in nodes
         if n.get("class_type") == "UNETLoader" and isinstance(n.get("inputs", {}).get("unet_name"), str)
-    ] + [name for n in nodes for kind, name in kandinsky.loader_files(n) if kind == "unet"]
+    ]
 
 
 def in_use(graph: dict, found) -> Variant | None:

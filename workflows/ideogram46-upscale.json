@@ -1,0 +1,333 @@
+{
+ "1": {
+  "class_type": "UNETLoader",
+  "inputs": {
+   "unet_name": "ideogram_4.6_int8_convrot.safetensors",
+   "weight_dtype": "default"
+  },
+  "_meta": {
+   "title": "Ideogram 4.6",
+   "pc_size_multiple": 32
+  }
+ },
+ "2": {
+  "class_type": "CLIPLoader",
+  "inputs": {
+   "clip_name": "qwen3vl_8b_int8_convrot.safetensors",
+   "type": "ideogram4",
+   "device": "default"
+  },
+  "_meta": {
+   "title": "Text encoder (Qwen3-VL 8B int8, the file of Ideogram 4 and Qwen)"
+  }
+ },
+ "3": {
+  "class_type": "VAELoader",
+  "inputs": {
+   "vae_name": "flux2-vae.safetensors"
+  },
+  "_meta": {
+   "title": "Flux 2 VAE"
+  }
+ },
+ "4": {
+  "class_type": "LoraLoaderModelOnly",
+  "inputs": {
+   "model": [
+    "1",
+    0
+   ],
+   "lora_name": "Ideogram\\ID4.6_Up_lora.safetensors",
+   "strength_model": 1.0
+  },
+  "_meta": {
+   "title": "Restore LoRA (always on, strength 1.0)"
+  }
+ },
+ "5": {
+  "class_type": "LoadImage",
+  "inputs": {
+   "image": "example.png"
+  },
+  "_meta": {
+   "title": "pc:image Your picture"
+  }
+ },
+ "20": {
+  "class_type": "ImageScale",
+  "inputs": {
+   "image": [
+    "5",
+    0
+   ],
+   "upscale_method": "lanczos",
+   "width": 3456,
+   "height": 2304,
+   "crop": "disabled"
+  },
+  "_meta": {
+   "title": "To the size of the result",
+   "pc_role": "enlarge"
+  }
+ },
+ "21": {
+  "class_type": "SplitImageToTileList",
+  "inputs": {
+   "image": [
+    "20",
+    0
+   ],
+   "tile_width": 1792,
+   "tile_height": 1280,
+   "overlap": 128
+  },
+  "_meta": {
+   "title": "Split Image into Tiles (from 4 megapixels on)",
+   "pc_role": "tiles"
+  }
+ },
+ "24": {
+  "class_type": "ImageScale",
+  "inputs": {
+   "image": [
+    "21",
+    0
+   ],
+   "upscale_method": "lanczos",
+   "width": 1120,
+   "height": 800,
+   "crop": "disabled"
+  },
+  "_meta": {
+   "title": "The reference: about 1 megapixel, a multiple of 32",
+   "pc_role": "reference"
+  }
+ },
+ "6": {
+  "class_type": "CLIPTextEncode",
+  "inputs": {
+   "text": "RSTRX. Restore this image to high quality: make it sharp, remove blur, noise and compression artifacts, and bring back natural fine detail and texture. Keep the content and colors unchanged.",
+   "clip": [
+    "2",
+    0
+   ]
+  },
+  "_meta": {
+   "title": "pc:prompt Prompt (RSTRX is the LoRA's trigger word)",
+   "pc_default_prompt": "RSTRX. Restore this image to high quality: make it sharp, remove blur, noise and compression artifacts, and bring back natural fine detail and texture. Keep the content and colors unchanged."
+  }
+ },
+ "7": {
+  "class_type": "ConditioningZeroOut",
+  "inputs": {
+   "conditioning": [
+    "6",
+    0
+   ]
+  },
+  "_meta": {
+   "title": "Empty negative (CFG 1)"
+  }
+ },
+ "9": {
+  "class_type": "ReferenceMultiLatent",
+  "inputs": {
+   "positive": [
+    "6",
+    0
+   ],
+   "negative": [
+    "7",
+    0
+   ],
+   "resolution": "keep resolution",
+   "vae": [
+    "3",
+    0
+   ],
+   "images.image0": [
+    "24",
+    0
+   ]
+  },
+  "_meta": {
+   "title": "The picture as the reference"
+  }
+ },
+ "8": {
+  "class_type": "EmptyFlux2LatentImage",
+  "inputs": {
+   "width": 1792,
+   "height": 1280,
+   "batch_size": 1
+  },
+  "_meta": {
+   "title": "pc:upscale Size of the result (or of one tile)",
+   "pc_role": "latent"
+  }
+ },
+ "10": {
+  "class_type": "CFGGuider",
+  "inputs": {
+   "model": [
+    "4",
+    0
+   ],
+   "positive": [
+    "9",
+    0
+   ],
+   "negative": [
+    "9",
+    1
+   ],
+   "cfg": 1
+  },
+  "_meta": {
+   "title": "Guider (CFG 1: no CFG)",
+   "pc_cfg_fixed": true
+  }
+ },
+ "11": {
+  "class_type": "KSamplerSelect",
+  "inputs": {
+   "sampler_name": "euler"
+  },
+  "_meta": {
+   "title": "Sampler"
+  }
+ },
+ "12": {
+  "class_type": "Ideogram4Scheduler",
+  "inputs": {
+   "steps": 12,
+   "width": 896,
+   "height": 640,
+   "mu": 1.25,
+   "std": 2.25,
+   "alpha": 0.25
+  },
+  "_meta": {
+   "title": "Scheduler (12 steps, at the size of the input)",
+   "pc_role": "scheduler"
+  }
+ },
+ "13": {
+  "class_type": "RandomNoise",
+  "inputs": {
+   "noise_seed": 1
+  },
+  "_meta": {
+   "title": "pc:sampler Noise"
+  }
+ },
+ "14": {
+  "class_type": "SamplerCustomAdvanced",
+  "inputs": {
+   "noise": [
+    "13",
+    0
+   ],
+   "guider": [
+    "10",
+    0
+   ],
+   "sampler": [
+    "11",
+    0
+   ],
+   "sigmas": [
+    "12",
+    0
+   ],
+   "latent_image": [
+    "8",
+    0
+   ]
+  },
+  "_meta": {
+   "title": "Sampler"
+  }
+ },
+ "15": {
+  "class_type": "VAEDecode",
+  "inputs": {
+   "samples": [
+    "14",
+    0
+   ],
+   "vae": [
+    "3",
+    0
+   ]
+  },
+  "_meta": {
+   "title": "Decode"
+  }
+ },
+ "22": {
+  "class_type": "ImageMergeTileList",
+  "inputs": {
+   "image_list": [
+    "23",
+    0
+   ],
+   "final_width": 3456,
+   "final_height": 2304,
+   "overlap": 128
+  },
+  "_meta": {
+   "title": "Merge Tiles",
+   "pc_role": "merge"
+  }
+ },
+ "23": {
+  "class_type": "ColorMatch",
+  "inputs": {
+   "image_ref": [
+    "21",
+    0
+   ],
+   "image_target": [
+    "15",
+    0
+   ],
+   "method": "mkl",
+   "strength": 1.0,
+   "multithread": true
+  },
+  "_meta": {
+   "title": "Color Match (KJNodes) - Every tile back to the colours of your picture",
+   "pc_role": "colors"
+  }
+ },
+ "25": {
+  "class_type": "ImageScale",
+  "inputs": {
+   "image": [
+    "22",
+    0
+   ],
+   "upscale_method": "lanczos",
+   "width": 3456,
+   "height": 2304,
+   "crop": "disabled"
+  },
+  "_meta": {
+   "title": "To the exact size of the result",
+   "pc_role": "result"
+  }
+ },
+ "16": {
+  "class_type": "PreviewImage",
+  "inputs": {
+   "images": [
+    "25",
+    0
+   ]
+  },
+  "_meta": {
+   "title": "pc:output Result"
+  }
+ }
+}

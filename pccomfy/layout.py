@@ -432,6 +432,26 @@ def save_named(get_setting, set_setting, name: str, layout: dict, prompt: str = 
     set_setting(SETTING_SAVED, raw)
 
 
+def file_text(layout: dict, prompt: str = "") -> str:
+    """A layout file: the window's JSON plus the main prompt, so a file brings back what a template does."""
+    data = json.loads(to_json(layout))
+    if prompt:
+        data["prompt"] = str(prompt)
+    return json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+
+
+def from_file_text(text: str) -> tuple[dict, "str | None"]:
+    """The layout of a file and its prompt; None when the file has none (a plain box list from the KJNodes editor),
+    so loading it leaves the prompt field alone."""
+    lay = from_json(text)
+    raw = json.loads(text)
+    # any other JSON object (a ComfyUI workflow, settings.json) would load as an empty layout and clear every box
+    if isinstance(raw, dict) and "boxes" not in raw:
+        raise ValueError('This is no layout file: it has no "boxes".')
+    prompt = raw.get("prompt") if isinstance(raw, dict) else None
+    return lay, (prompt if isinstance(prompt, str) else None)
+
+
 def delete_named(get_setting, set_setting, name: str) -> None:
     raw = dict(get_setting(SETTING_SAVED, {}) or {})
     raw.pop(name, None)

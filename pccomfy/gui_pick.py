@@ -13,7 +13,31 @@ import queue
 
 from PIL import Image
 
-from .gui_common import *  # noqa: F401,F403
+from .gui_common import (
+    ACCENT,
+    CUT_NOT_IN_RUN,
+    CUTOUT_MISSING,
+    CUTOUT_TIP,
+    DISABLED,
+    FIELD_BG,
+    MUTED,
+    PANEL,
+    PICK_MISSING,
+    PICK_NO_NODE,
+    BridgeError,
+    Cancelled,
+    ComfyError,
+    PhotoCraftError,
+    Tooltip,
+    cancel_later,
+    corner_grip,
+    font,
+    idle,
+    later,
+    threading,
+    tk,
+    ttk,
+)
 from .gui_common import __all__ as _ALL  # noqa: F401
 from . import hostos, sampick, workflows
 from .gui_pick_grow import PickGrowMixin
@@ -39,7 +63,7 @@ PICK_HINT = (
     "Enter: use the blue area as the selection."
 )
 PICK_BUSY = "Finding…"
-PICK_EMPTY_CLICK = "Nothing found at that point: click right on the object."
+PICK_EMPTY_CLICK = "Nothing found at that point: click directly on the object."
 PICK_NOTHING = "Nothing is picked yet: click on the object (or type a word in Find)."
 PICK_WAIT = "Still finding: one moment."
 CUT_TAB_TEXT = {"birefnet": "BiRefNet", "rmbg2": "RMBG-2.0", "sam3": "SAM 3", "rmbg3": "RMBG-3.0"}
@@ -70,6 +94,7 @@ CUT_HINT_SEL = (
 )
 SEL_SHOWN = "Showing your selection. "
 CUT_NOTHING = "Nothing found to cut out in this area."
+CUT_SHRUNK = "Nothing is left of the blue area: raise Grow, then Refresh."
 # shorter (G40, user 8.12.: "prüfe den erklärtext bei rmbg 3, der ist zu lang"); what RMBG-3.0 is good at stands in CUT_ABOUT
 # clearer (G52, user 9.12.: "den text besser schreiben ... klarer!"; proposal, two others shown to him)
 RMBG3_HINT = (
@@ -125,7 +150,7 @@ class PickWinMixin(PickGrowMixin):
                 return RMBG3_NO_NODE
         missing = [f for f in workflows.CUTOUT_FILES[key] if inv is not None and not inv.has(f)]
         if missing:
-            return f"{', '.join(missing)} is missing: download it in the gear window, Models, Cut out & Preview."
+            return f"{', '.join(missing)} is missing: download it in the settings (gear), page Cut out & Preview."
         return ""
 
     def _cut_tabs_ok(self) -> list[str]:
@@ -164,11 +189,8 @@ class PickWinMixin(PickGrowMixin):
             self._status(CUTOUT_MISSING, error=True)
             return
         ckpt = self._pick_ckpt() or sampick.SAM3_FILE
-        win, body = self._small_window("Cut out", self._pick_close, at="settings")
-        try:
-            win.withdraw()  # shown once it is built and laid out (below): no half-drawn first frame, user 25.11.
-        except tk.TclError:
-            pass
+        # shown once it is built and laid out (below): no half-drawn first frame, user 25.11.
+        win, body = self._small_window("Cut out", self._pick_close, at="settings", hidden=True)
         self._pick_win = win
         # minimise like the Layout window (user 2.12.): the button left of ✕, a double-click on the header; the width stays
         self._pk_min = False
@@ -604,7 +626,8 @@ class PickWinMixin(PickGrowMixin):
 
     def _pick_press(self, e):
         """A click anywhere in the window: the keys go to the clicked text field, else to the picture."""
-        self._pick_focus(e.widget if e.widget in (self.e_pick_find, self.e_rmbg3_note) else self.cv_pick)
+        fields = (self.e_pick_find, self.e_rmbg3_note, self.sp_pk_grow)
+        self._pick_focus(e.widget if e.widget in fields else self.cv_pick)
 
     def _pick_focus(self, widget):
         """The window takes the keyboard focus (it has no title bar), then `widget` gets it."""
@@ -641,20 +664,21 @@ class PickWinMixin(PickGrowMixin):
         except (tk.TclError, AttributeError):
             pass
 
-    def _entry_placeholder(self, entry, var, text: str):
+    def _entry_placeholder(self, entry, var, text: str, **look):
         """A grey hint inside an empty entry field (G40, user 7.12.: the text as a placeholder, no label left of the field);
         it shows while the field is empty, also with the focus in it (user 8.12.: "platzhaltertext muss sofort angezeigt
-        werden"), and goes with the first letter typed."""
-        lbl = tk.Label(entry, text=text, fg=DISABLED, bg=FIELD_BG, bd=0, padx=0, pady=0, font=font(9), cursor="xterm")
-        lbl.bind("<Button-1>", lambda e: entry.focus_set())
+        werden"), and goes with the first letter typed. `look`: bg, font and x (px) of a field that is no ttk entry."""
+        x = look.pop("x", self._px(6))
+        look = {"bg": FIELD_BG, "font": font(9), **look}
+        lbl = tk.Label(entry, text=text, fg=DISABLED, bd=0, padx=0, pady=0, cursor="xterm", **look)
+        # "break": the main window takes the focus back after a click on a label
+        lbl.bind("<Button-1>", lambda e: (entry.focus_set(), "break")[1])
 
         def show(*_a):
             try:
                 on = not var.get()
                 if on:
-                    lbl.place(
-                        x=self._px(6), rely=0.5, anchor="w"
-                    )  # 2 px right of the text start: the caret stays visible
+                    lbl.place(x=x, rely=0.5, anchor="w")  # 2 px right of the text start: the caret stays visible
                 else:
                     lbl.place_forget()
             except (tk.TclError, KeyError):
@@ -746,6 +770,8 @@ class PickWinMixin(PickGrowMixin):
             self._pick_say(PICK_EMPTY_CLICK, error=True)
         elif st.text and st.text_empty():
             self._pick_say(f'Nothing found for "{st.text}".', error=True)
+        elif self._pk_shrunk():
+            self._pick_say(CUT_SHRUNK, error=True)
         else:
             self._pick_say(PICK_HINT)
 
@@ -841,6 +867,8 @@ class PickWinMixin(PickGrowMixin):
             self._pick_say(shown + RMBG3_HINT if key == "rmbg3" else (CUT_READY_SEL if sel else CUT_READY))
         elif self._pk_soft[key].getbbox() is None:
             self._pick_say(CUT_NOTHING, error=True)
+        elif self._pk_shrunk():
+            self._pick_say(CUT_SHRUNK, error=True)
         else:
             self._pick_say(CUT_HINT_SEL if sel else CUT_HINT)
 
@@ -889,7 +917,7 @@ class PickWinMixin(PickGrowMixin):
                 self._pick_compute()
             return
         if mask.getbbox() is None:
-            self._pick_say(PICK_NOTHING, error=True)
+            self._pick_say(CUT_SHRUNK if self._pk_shrunk() else PICK_NOTHING, error=True)
             return
         if self._something_runs() or (self.worker and self.worker.is_alive()):
             self._pick_say(CUT_NOT_IN_RUN, error=True)

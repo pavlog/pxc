@@ -9,7 +9,7 @@ from .workflows import lora_subgraph as workflows_lora_subgraph, stage_subgraph 
 from .workflows import writer_samples as workflows_writer_samples
 from .workflows import cfg_fixed as workflows_cfg_fixed
 from .workflows import IDEOGRAM_PRESETS
-from . import icons, kandinsky, variants
+from . import exactfont, icons, kandinsky, smartres, styles, variants, vary
 
 
 TURBO_BASE_KEYS = ("steps", "cfg", "sampler", "scheduler")  # what the Turbo switch sets (_turbo_baseline)
@@ -82,7 +82,8 @@ class ModeMixin:
         else:
             self.f_gen.pack_forget()
         self._show_creativity()
-        if mode in SCALE_MODES and not self._picture_only():  # also Fibo Refine, which runs as Edit (user 28.10.)
+        self._show_mix()
+        if mode in SCALE_MODES and not self._mix_max():  # also Fibo Refine, which runs as Edit (user 28.10.)
             self._pack_post(self.f_detail)
         else:
             self.f_detail.pack_forget()
@@ -92,6 +93,8 @@ class ModeMixin:
             state="disabled" if mode in T2I_MODES or self._ignores_mask() else "normal"
         )  # an editor always runs at 1.0
         self._sync_start_denoise()
+        self._update_vary_row()
+        self._update_background_row()
         self._update_fill_way_row()
         self._update_layout_row()
         expand = mode == "outpaint"  # Expand image: the plugin's own defaults, none of the finishing options
@@ -223,14 +226,43 @@ class ModeMixin:
         """Show the "Use canvas size up to" / "Original size" row only where it does something."""
         self._update_native_text()
         want = (
-            self._native_wanted() and not self._gen_wanted() and self.v_mode.get() != "outpaint"
-        )  # Expand: fixed cap, no row (user 13.11.)
+            self._native_wanted()
+            and not self._gen_wanted()
+            and self.v_mode.get() != "outpaint"
+            and not self._smart_wanted()
+        )  # Expand: fixed cap, no row (user 13.11.); Fill, Remove and Edit: the Smart resolution slider instead
         for tt in getattr(self, "tt_context", ()):
             tt.text = CONTEXT_TIP + (CONTEXT_TIP_NATIVE if want and self.v_mode.get() in NATIVE_SEL_MODES else "")
         if want:
             self._pack_post(self.f_native)
         else:
             self.f_native.pack_forget()
+        self._place_smart()
+
+    def _smart_wanted(self) -> bool:
+        """Smart resolution applies to Ideogram 4.6 in Fill, Remove and the Edit tabs (not Refine, which runs as Edit at
+        full size); every other model keeps "Send selection in original size"."""
+        return (
+            self._model() is not None
+            and self.v_model.get() in SMART_MODELS
+            and self.v_mode.get() in SMART_MODES
+            and self._run_mode() not in SCALE_MODES
+        )
+
+    def _res_level(self) -> float:
+        """The level sent with the run; 0 = the function keeps its old size rule."""
+        if self._smart_fixed():
+            return smartres.SCALE_MIN
+        return smartres.as_scale(self.v_res_level.get()) if self._smart_wanted() else 0.0
+
+    def _res_cap(self) -> float:
+        """The most megapixels for this model on this GPU: the model's own limit and the VRAM rule of "Original size"
+        (Qwen below 20 GB: 4 MP); 0 = none."""
+        key = self.v_model.get()
+        caps = [smartres.CAP_MP_BY_MODEL[key]] if key in smartres.CAP_MP_BY_MODEL else []
+        if key in NATIVE_MAX_BY_VRAM:
+            caps.append(self._native_max())
+        return min(caps) if caps else 0.0
 
     def _native_max(self) -> float:
         """The top of the "up to" box for the chosen model and function on this GPU (NATIVE_MAX_BY_VRAM)."""
@@ -301,6 +333,21 @@ class ModeMixin:
     def _model(self):
         return models.BY_KEY.get(self.v_model.get())
 
+    def _pruna_on(self) -> bool:
+        """Qwen Remove runs with PrunaAI's remove LoRA on the Turbo LoRA: its own graph (no workflow of the user's),
+        both files there, our own Qwen file (not a Turbo variant)."""
+        inv = getattr(self, "inv", None)
+        m = self._model()
+        spec = m.modes.get("remove") if m is not None else None
+        return (
+            self.v_model.get() == "qwen"
+            and self.v_mode.get() == "remove"
+            and spec is not None
+            and self.v_workflow.get() == spec.workflow
+            and inv is not None
+            and inv.pruna_ready()
+        )
+
     def _picture_only(self) -> bool:
         """The function and model shown take nothing but the picture (models.Mode.picture_only: Kandinsky ImageSR)."""
         m = self._model()
@@ -335,9 +382,10 @@ class ModeMixin:
             box.configure(text=str(v))
 
     def _show_creativity(self):
-        """The Creativity row: in Upscale under the factors; in Refine Image, which has no row of its own, alone."""
+        """The Creativity row: in Upscale under the factors; in Refine Image, which has no row of its own,
+        alone (or with the Mix row, _show_mix)."""
         if self.v_mode.get() == "refine":
-            if self._creativity_wanted():
+            if self._creativity_wanted() or self._mix_max():
                 for w in (self.lbl_fac, self.f_fac, self.lbl_refine, self.f_refine):
                     w.grid_remove()
                 self.f_scale.pack(fill="x", padx=10, pady=4, after=self._below_prompt())
@@ -347,6 +395,24 @@ class ModeMixin:
             self.f_creativity.grid()
         else:
             self.f_creativity.grid_remove()
+
+    def _mix_max(self) -> float:
+        """The end of "Mix Source/New" when it sits in the main window; 0 = it stays in the Advanced settings."""
+        m = self._model()
+        spec = m.modes.get(self.v_mode.get()) if m else None
+        return spec.mix_max if spec and self.v_workflow.get() == spec.workflow else 0.0
+
+    def _show_mix(self):
+        """The Mix row under the factors (and Creativity). A saved value above its end is cut to the end."""
+        end = self._mix_max()
+        if not end:
+            self.f_mix.grid_remove()
+            return
+        self.w_mix.set_end(end)
+        if float(self.v_detail.get()) > end:
+            self.v_detail.set(end)
+        self._on_detail()
+        self.f_mix.grid()
 
     def _seam_mode(self) -> str:
         """The seam correction for the chosen model: "on" or "off" (a workflow of your own: off)."""
@@ -414,14 +480,12 @@ class ModeMixin:
         """Pixels of `text` in the chips' font (without a real Tk: its length)."""
         fnt = self.__dict__.get("_pick_font")
         if fnt is None:
-            from tkinter import font as tkfont
-
             spec = font(10)
             ready = getattr(self, "icon_fonts_ready", None)
             if ready is not None and ready():  # the chip's text is in a PxC Inter Icons copy (same letters, plus icons)
                 st = self._icon_opts("placeholder", style="Pick.TButton", text="x")["style"]
                 spec = ttk.Style(self.root).lookup(st, "font") or spec
-            fnt = self._pick_font = tkfont.Font(root=self.root, font=spec)
+            fnt = self._pick_font = exactfont.make(spec, self.root)
         try:
             return int(fnt.measure(text))
         except (AttributeError, TypeError, tk.TclError):
@@ -443,13 +507,27 @@ class ModeMixin:
             return want
         if w <= 1:  # not drawn yet
             return want
-        return max(want, w - frame - self._pick_measure(PICK_ARROW) - self._px(3))
+        room = w - frame - self._pick_measure(PICK_ARROW) - self._px(3)
+        if (
+            room < want and w != req
+        ):  # a chip narrower than its longest entry (some scales): less filling, the arrow stays
+            return room
+        return max(want, room)
 
     def _pick_text(self, text: str, width: int) -> str:
         """`text`, filled up with thin spaces to `width` pixels, then the arrow: so the arrow sits at the same place for every
         entry and the chip does not change its width."""
         fill = " " if self._pick_measure(" ") > 0 else " "
         return self._pick_fill(text, width, fill) + PICK_ARROW
+
+    def _pick_label(self, text: str, button, labels) -> str:
+        """What a head chip shows: `text`, filled up to the chip's room, and the arrow. The longest name at a small
+        scale is cut, so that the arrow stays visible."""
+        room = self._pick_room(button, labels)
+        if self._pick_measure(text) > room > 0:
+            cuts = (text[:n].rstrip() + "…" for n in range(len(text) - 1, 2, -1))
+            text = next((t for t in cuts if self._pick_measure(t) <= room), text)
+        return self._pick_text(text, room)
 
     def _pick_fill(self, text: str, width: int, fill: str) -> str:
         """`text` plus as many `fill` characters as fit into `width` pixels (at most 400). The count is worked out from the
@@ -473,20 +551,22 @@ class ModeMixin:
             key = self._pick_mode_key()
             item = self.rb_modes.get(key)
             texts = [x.text for k, x in self.rb_modes.items() if k not in ("multi_edit", "sketch", "scribble")]
-            mode_text = self._pick_text(item.text if item else key, self._pick_room(b_mode, texts))
+            mode_text = self._pick_label(item.text if item else key, b_mode, texts)
             if self.icon_fonts_ready():
                 kind = f"fn-{key}" if f"fn-{key}" in icons.SHAPES else "placeholder"
-                opts = self._icon_opts(kind, style="Pick.TButton", text=mode_text, gap=FN_GAP)
+                opts = self._icon_opts(
+                    kind, px=round(ICON_PX * PICK_ICON), style="Pick.TButton", text=mode_text, gap=FN_GAP
+                )
                 if str(b_mode.cget("text")) != opts["text"] or str(b_mode.cget("style")) != opts["style"]:
                     b_mode.configure(**opts)
             else:
-                pic = self._function_icon(key)
+                pic = self._function_icon(key, size=PICK_ICON)
                 if str(b_mode.cget("text")) != mode_text or str(b_mode.cget("image")) != str(pic[0]):
                     b_mode.configure(text=mode_text, image=pic, compound="left")
             m = self._model()
             names = [MODEL_PICK_EMPTY] + [x.text for x in self.rb_tabs.values()]
             label = self._model_label() or MODEL_PICK_EMPTY  # with Turbo / Base for Z-Image (user 9.12.)
-            model_text = self._pick_text(label, self._pick_room(b_model, names + [label]))
+            model_text = self._pick_label(label, b_model, names + [label])
             state = "normal" if any(x.shown for x in self.rb_tabs.values()) else "disabled"
             if str(b_model.cget("text")) != model_text or str(b_model.cget("state")) != state:
                 b_model.configure(text=model_text, state=state)
@@ -514,9 +594,7 @@ class ModeMixin:
             else [""]
         )
         try:
-            from tkinter import font as tkfont
-
-            fnt = tkfont.Font(root=self.root, font=ttk.Style().lookup("Muted.TLabel", "font") or None)
+            fnt = exactfont.make(ttk.Style().lookup("Muted.TLabel", "font") or "TkDefaultFont", self.root)
             room = int(self.f_adv_head.winfo_width()) - int(self.btn_adv.winfo_reqwidth()) - self._px(16)
             text = next((t for t in texts if room <= self._px(20) or fnt.measure(t) <= room), texts[-1])
             if str(lbl.cget("text")) != text:
@@ -545,11 +623,14 @@ class ModeMixin:
                 ("turbo", self.v_turbo),
                 ("lora_str", self.v_lora_str),
                 ("detail", self.v_detail),
+                ("creativity", self.v_creativity),
                 ("context", self.v_context),
                 ("feather", self.v_feather),
                 ("lmask", self.v_lmask),
                 ("native", self.v_native),
                 ("native_mp", self.v_native_mp),
+                ("res_level", self.v_res_level),
+                ("res_auto", self.v_res_auto),
             )
         }
         for i, v in enumerate(self.stage_vars):
@@ -581,11 +662,14 @@ class ModeMixin:
                     self.v_turbo,
                     self.v_lora_str,
                     self.v_detail,
+                    self.v_creativity,
                     self.v_context,
                     self.v_feather,
                     self.v_lmask,
                     self.v_native,
                     self.v_native_mp,
+                    self.v_res_level,
+                    self.v_res_auto,
                     self.v_adv_open,
                 ]
                 + list(self.stage_vars)
@@ -596,8 +680,8 @@ class ModeMixin:
         self._adv_dots()
 
     def _adv_dots(self, later: bool = False):
-        """A small blue dot left of every caption in the Advanced settings whose value differs from the startup value of this
-        model and function (the "Reset" beside them in the head row was removed 25.11., user)."""
+        """A small blue dot left of every caption in the Advanced settings, and of Creativity and Mix in the
+        window, whose value differs from the startup value of this model and function."""
         if later:
             if getattr(self, "_adv_dot_job", None) is None:
                 self._adv_dot_job = self.root.after_idle(self._adv_dots)
@@ -607,11 +691,11 @@ class ModeMixin:
         if base is None or not hasattr(self, "_adv_anchor"):
             return
 
-        def belongs(w):  # packed / gridded somewhere inside the Advanced settings
+        def belongs(w):  # packed / gridded somewhere inside the Advanced settings or the rows under the factors
             n = 0
             while w is not None and n < 12:
-                if w is self.adv_body:
-                    return True
+                if w is self.adv_body or w is self.f_scale:
+                    return bool(w is self.adv_body or w.winfo_manager())
                 mgr = w.winfo_manager()
                 if not mgr:
                     return False
@@ -626,6 +710,8 @@ class ModeMixin:
         anchors = {
             k: [a[k]] for k in ("steps", "cfg", "seed", "sampler", "scheduler", "detail", "context", "feather", "lmask")
         }
+        anchors["detail"].append(self.lbl_mix_name)  # the models with this row in the window (_show_mix)
+        anchors["creativity"] = [self.lbl_creativity_name]
         anchors["turbo"] = anchors["lora_str"] = [self.cb_turbo]
         anchors["native"] = anchors["native_mp"] = [self.cb_native, self.lbl_canvas]
         for i in range(len(self.stage_vars)):
@@ -688,8 +774,7 @@ class ModeMixin:
             pass
 
     def _mode_menu(self):
-        """The function chip was clicked: the list of the functions, the chosen one light blue (not bold), each with its symbol
-        (90 % of the chip's, user 20.11.)."""
+        """The function chip was clicked: the list of the functions, the chosen one light blue (not bold), each with its symbol."""
         menu = self.m_mode
         menu.delete(0, "end")
         self.v_pick_mode.set(self._pick_mode_key())
@@ -722,12 +807,14 @@ class ModeMixin:
 
     def _fn_dim(self, key: str) -> bool:
         """A function entry the chosen model cannot do (user 20.11., A): grey in the list but clickable; the click takes the
-        model last used for the function (_on_mode). Not with a workflow of your own or before a model is chosen."""
+        model last used for the function (_on_mode). Also one whose files are missing: the click opens it, and the line
+        at the bottom names them. Not with a workflow of your own or before a model is chosen."""
         m = self._model()
         if m is None or self._custom_workflow():
             return False
         own = EDIT_MODES if key == "edit" else (key,)
-        return not any(k in m.modes for k in own)
+        ready = getattr(self, "_function_ready", lambda k, md: True)
+        return not any(k in m.modes and ready(m.key, k) for k in own)
 
     def _pick_mode(self, key: str):
         """A function was chosen in the list: what a click on its button did."""
@@ -820,7 +907,10 @@ class ModeMixin:
             self._status(f"Could not save the settings: {e}", error=True)
             return
         changed = {k: v for k, v in now.items() if std.get(k) != v}
+        if key in SMART_MODELS and mode in SMART_MODES:
+            smartres.forget_native(changed)
         cfgmod.set_saved_page(key, mode, changed or None)
+        self._reset_forget()
         self._adv_baseline()  # the saved values are the start values now: no blue dots
         page = f"{FN_NAMES.get(mode, mode)} · {m.label}"
         self._status(
@@ -854,6 +944,9 @@ class ModeMixin:
             "cmp": (self.v_cmp_res.get(), self.v_cmp_ctx.get()),
             "sketch": self.v_sketch.get() if getattr(self, "v_sketch", None) is not None else None,
             "bbox": bool(self.v_bbox.get()) if getattr(self, "v_bbox", None) is not None else None,
+            "live": bool(self.v_live.get()),
+            "caret": t.index("insert"),
+            "marked": [str(i) for i in t.tag_ranges("sel") or ()],
         }
         undo = t.cget("undo")
         t.configure(undo=False)  # the prompt's Ctrl+Z history does not see the round trip
@@ -871,7 +964,11 @@ class ModeMixin:
                 t.configure(state="normal")
                 t.delete("1.0", "end")
                 t.insert("1.0", keep["prompt"])
+                t.mark_set("insert", keep["caret"])
+                if keep["marked"]:
+                    t.tag_add("sel", *keep["marked"])
                 t.configure(state=state)
+                self.v_live.set(keep["live"])
                 self._prompt_kept = keep["kept"]
                 self.t_neg.delete("1.0", "end")
                 self.t_neg.insert("1.0", keep["neg"])
@@ -904,6 +1001,16 @@ class ModeMixin:
         self._update_mode_radios()
         self._fit_height()
 
+    @staticmethod
+    def _level_of_old(key: str, mode: str, saved: dict) -> dict:
+        """The Resolution slider for settings saved before it existed (a page, a run of the history, a picture): only
+        their "original size" says how large the run was. {} for everything else."""
+        if key not in SMART_MODELS or mode not in SMART_MODES or "res_level" in saved or "native" not in saved:
+            return {}
+        edit = mode not in NATIVE_SEL_MODES
+        level = smartres.level_from_native(edit, bool(saved["native"]), saved.get("native_mp", 2.0))
+        return {"res_level": int(level)}
+
     def _model_for_mode(self, mode: str) -> str:
         """The model a function opens with when the chosen one cannot do it: the one last used for the function, else the first in the fixed order of the tabs.
         Hidden models are left out; a model whose files are missing comes last."""
@@ -911,6 +1018,9 @@ class ModeMixin:
         usable = [m.key for m in models.MODELS if mode in m.modes and m.key not in hidden]
         if not usable:
             return ""
+        if mode == "background":  # no start model: the first one by name that can run (user 22.12.)
+            usable = [m.key for m in models.PICK_ORDER if m.key in usable]
+            return next((k for k in usable if self._model_usable(k, mode)), usable[0])
         last = self.__dict__.setdefault("_mode_model", dict(self.state.get("model_by_mode") or {})).get(mode)
         ok = getattr(self, "_model_usable", lambda key, mode: True)
         for key in [k for k in (last,) if k in usable] + usable:
@@ -957,12 +1067,12 @@ class ModeMixin:
             last = self.__dict__.setdefault("_model_mode", dict(self.state.get("mode_by_model") or {})).get(m.key)
             self.v_mode.set(last if last in m.modes else next(iter(m.modes)))
         self._remember_model_for_mode()
-        self._apply_model_mode(force=True)
+        self._apply_model_mode()
         self._on_mode_ui()
         self._on_workflow()
         self._fit_height()
 
-    def _apply_model_mode(self, force: bool = False):
+    def _apply_model_mode(self):
         """The mode (or tab) changed: its workflow (unless you picked another one of this model under Advanced) and its
         starting settings. Settings you never touch stay what the model's mode defines."""
         m = self._model()
@@ -976,6 +1086,12 @@ class ModeMixin:
         wf = self.v_workflow.get()
         keep = wf in m.workflows() and wf == spec.workflow
         s = dict(spec.settings)
+        s.setdefault("enhance", False)  # each function starts with its own tick: Edit kept the one Sketch had set
+        s.setdefault("feather_pct", 2.0)  # the right edge depends on function and model
+        if m.key != getattr(self, "_values_model", m.key):  # these two belong to the model, not to the function
+            s.setdefault("start_denoise", 1.0)
+            self.v_lora_str.set(1.0)
+            self._lora_wf = None  # _on_workflow reads the strength the new workflow ships with
         # a mode without a Context of its own starts at the function's default, not at what the tab before had
         # (Fibo Fill showed 0.4 after Qwen and 0.2 after Reset)
         s.setdefault("context", FILL_CONTEXT if mode == "inpaint" else self._ctx_default)
@@ -983,6 +1099,8 @@ class ModeMixin:
             "native", native_default(mode)
         )  # "Original size" belongs to the function too: capped at 2 MP (user 4.11.); off for Fill and Remove (13.11.)
         s.setdefault("native_mp", native_mp_default(mode))
+        s.setdefault("res_level", smartres.SCALE_MIN)
+        s.setdefault("res_auto", False)  # from the start 1.3.10's sizes: the slider at its left end, Auto off
         s.setdefault(
             "ref_native", REF_NATIVE_DEFAULT
         )  # Multi Image Edit: reference images in original size, each up to 2 MP; off at the start (13.11.)
@@ -990,11 +1108,6 @@ class ModeMixin:
         s.setdefault("reroll_every", False)  # "Reroll every run" starts off on every page unless saved there (30.11.)
         if not keep:
             s["workflow"] = spec.workflow
-        elif not force:
-            s.pop(
-                "enhance", None
-            )  # same workflow: the "Enhance my Prompt with LLM" checkbox keeps what you set (Expand ignores it)
-            s.pop("reroll_every", None)  # ... and "Reroll every run" beside it
         preset = self._page_preset(m.key, mode)  # SDXL: its checkpoint's preset (SX8), also for Load defaults
         saved = (
             {} if getattr(self, "_factory", False) else self._saved_page(m.key, mode)
@@ -1004,6 +1117,7 @@ class ModeMixin:
         }  # an old save's LoRA rows: the model's own list wins (user 27.11.)
         saved = {**preset, **saved}  # the saved settings win over the preset (SX8)
         s.update(saved)  # settings the user saved for this page (chip menu) replace the starting ones
+        s.update(self._level_of_old(m.key, mode, saved))
         self._switch_context(
             mode
         )  # first: the context memory belongs to the mode, the defaults below overwrite its value
@@ -1028,6 +1142,8 @@ class ModeMixin:
         first = spec.prompts[0] if spec.prompts else None  # Flux 2 Refine: always starts on its "Default" prompt
         prev, self._prompt_mode = getattr(self, "_prompt_mode", None), mode
         changed = prev is not None and prev != mode
+        if changed and mode == "vary":
+            self.v_seed.set(-1)  # every Generate is a new variation: no seed typed for another function stays
         v = getattr(self, "v_sketch", None)
         if mode == "scribble" and not changed and v is not None and v.get() == models.REF_SCRIBBLE_LABEL:
             if models.offers_ref_scribble(m):
@@ -1115,6 +1231,13 @@ class ModeMixin:
             cur = ""
         elif own and prev_stock and away and mode != "outpaint":
             cur = ""  # leaving a function with a stock text: your own text comes back (below)
+        if mode == "scribble" and not changed and first is not None and str(t.cget("state")) != "disabled":
+            # a model change keeps what was typed for SUBJECT but takes the new model's own scribble text
+            subject = styles.subject_of(cur, models.SCRIBBLE_TEXTS, models.SKETCH_MARK)
+            if subject and subject != models.SKETCH_MARK and first[1] in models.SCRIBBLE_TEXTS:
+                cur = styles.fill(first[1], subject, models.SKETCH_MARK)
+                if t.get("1.0", "end").strip() != cur:
+                    self._replace_prompt(cur)
         if first is not None and str(t.cget("state")) != "disabled" and (cur == "" or cur in models.STOCK_PROMPTS):
             self._replace_prompt(first[1])
             if mode == "refine":
@@ -1169,10 +1292,11 @@ class ModeMixin:
 
     def _own_field(self, mode, spec) -> bool:
         """The text typed in this function stays in it: the field opens empty and is dropped when you leave."""
-        return mode == "inpaint" or self._named_remove(mode, spec)
+        return mode in ("inpaint", "vary", "background") or self._named_remove(mode, spec)
 
     def _prompt_loaded(self):
         """A run was loaded with its text: the text belongs to the function shown now, so a model change keeps it."""
+        self._vary_text = ("", "")  # in Vary Image it counts as typed: never described anew
         mode, m = self.v_mode.get(), self._model()
         self._prompt_mode = mode
         self._prompt_drop = self._own_field(mode, m.modes.get(mode) if m else None)
@@ -1224,6 +1348,17 @@ class ModeMixin:
                 "chevron-down" if opened else "chevron-right", MUTED, style="Adv.Link.TButton", text="Advanced settings"
             )
         )
+        alone = self._picture_only()  # Kandinsky: nothing in there has an effect, only the two buttons at the end stay
+        if alone:
+            self.f_adv_head.pack_forget()
+        elif not self.f_adv_head.winfo_manager():
+            self.f_adv_head.pack(fill="x", after=self.sep_adv)
+        for row in (self.f_steps, self.f_sampler):
+            if alone:
+                row.grid_remove()
+            else:
+                row.grid()
+        opened = opened or alone
         if opened:
             self.adv_body.pack(fill="x", pady=(4, 0))
         else:
@@ -1252,8 +1387,8 @@ class ModeMixin:
         except (tk.TclError, KeyError):
             cls = ""
         state = int(getattr(e, "state", 0) or 0)
-        # Alt: 0x20000 on Windows (there 0x8 is NumLock), Mod1 0x8 on X11
-        alt = 0x8 if str(self.root.tk.call("tk", "windowingsystem")) == "x11" else 0x20000
+        # Alt: 0x20000 on Windows (there 0x8 is NumLock), Mod1 0x8 on X11; macOS: Cmd 0x8 and Option 0x10
+        alt = {"x11": 0x8, "aqua": 0x18}.get(str(self.root.tk.call("tk", "windowingsystem")), 0x20000)
         return not (cls in TYPING or state & 0x4 or state & alt or getattr(self, "_minimized", False))
 
     LETTER_KEYS = (("q", "_queue_key"), ("a", "_adv_key"), ("c", "_cut_key"), ("l", "_layout_key"))
@@ -1298,17 +1433,9 @@ class ModeMixin:
     def _adv_key(self, e=None):
         """A opens and closes the Advanced settings (user 29.11.), like Q the queue: typed into a field it is just a letter;
         with Ctrl or Alt held, or while the window is minimised to its header, it does nothing."""
-        from .gui_queuewin import TYPING
-
-        try:
-            w = self.root.focus_get()
-            cls = w.winfo_class() if w is not None else ""
-        except (tk.TclError, KeyError):
-            cls = ""
-        state = int(getattr(e, "state", 0) or 0)
-        # Alt: 0x20000 on Windows (there 0x8 is NumLock), Mod1 0x8 on X11
-        alt = 0x8 if str(self.root.tk.call("tk", "windowingsystem")) == "x11" else 0x20000
-        if cls in TYPING or state & 0x4 or state & alt or getattr(self, "_minimized", False):
+        if not self._letter_key_ok(e):
+            return None
+        if self._picture_only():  # no Advanced settings to open (Kandinsky)
             return None
         self._toggle_advanced()
         return "break"
@@ -1410,6 +1537,8 @@ class ModeMixin:
         (user 30.10.): the run took its own copy of the settings at Generate, Generate stays grey until it is done."""
         if factory:  # the standard settings are kept after the next start too: forget the startup settings of this page
             cfgmod.set_saved_page(self.v_model.get(), self.v_mode.get(), None)
+            self._smart_forget_top()  # Smart resolution: the limit remembered after an out-of-memory
+        self._reset_forget()
         self._factory = factory
         try:
             self._reset_settings()
@@ -1456,11 +1585,14 @@ class ModeMixin:
         self.v_res.set(int(d["base_res"]))
         self.v_native.set(native_default(self.v_mode.get()))
         self.v_native_mp.set(native_mp_default(self.v_mode.get()))
+        self.v_res_level.set(smartres.SCALE_MIN)
+        self.v_res_auto.set(False)
         self.v_ref_native.set(REF_NATIVE_DEFAULT)
         self.v_ref_mp.set(REF_MP)
         self.v_gen_mp.set(models.GEN_MP_STEPS[0])
         self.v_downsize.set(False)
         self.v_denoise.set(1.0)  # as a new window has it; the workflow's own value and the function's rule follow below
+        self.v_vary.set(vary.Strength.SUBTLE)
         self.v_start_denoise.set(1.0)  # Denoise in Text to image starts at 1.0: a new picture (user 26.11.)
         self.v_feather.set(2.0)
         self.v_live.set(True)
@@ -1502,7 +1634,7 @@ class ModeMixin:
         # value (user 29.11.: "still starts at 0.47, it should start at 0.5"); saved page settings go on top below
         self._sstr_wf = None
         if self.v_model.get():
-            self._apply_model_mode(force=True)
+            self._apply_model_mode()
         self._on_mode_ui()
         self._on_workflow()
         self._mode_denoise()
@@ -1525,7 +1657,9 @@ class ModeMixin:
             return
         order = [
             f
-            for f in (getattr(self, n, None) for n in ("f_detail", "f_ctx", "f_feather", "f_lm", "f_native"))
+            for f in (
+                getattr(self, n, None) for n in ("f_detail", "f_ctx", "f_feather", "f_lm", "f_native", "f_refsize")
+            )
             if f is not None
         ]
         later = [f for f in order[order.index(frame) + 1 :] if shown(f)] if frame in order else []
@@ -1574,7 +1708,9 @@ class ModeMixin:
             self._fit_height()
 
     def _on_detail(self, _value=None):
-        self.lbl_detail.configure(text=f"{round(float(self.v_detail.get()) * 100)} %")
+        for box in (getattr(self, "lbl_detail", None), getattr(self, "lbl_mix", None)):
+            if box is not None:
+                box.configure(text=f"{round(float(self.v_detail.get()) * 100)} %")
 
     def _wf_templates(self):
         wf = self.v_workflow.get()
@@ -1637,7 +1773,13 @@ class ModeMixin:
         variant = self._variant()
         built_in = variant is not None and variant.lora_off  # Qwen Turbo: the LoRA box stays off and grey (user 20.11.)
         rows = [
-            ("turbo", self.cb_turbo, self.v_turbo, self.tt_turbo, self._has_lora_switch() and not built_in),
+            (
+                "turbo",
+                self.cb_turbo,
+                self.v_turbo,
+                self.tt_turbo,
+                self._has_lora_switch() and not built_in and not self._pruna_on(),
+            ),
             (
                 "enhance",
                 self.cb_enhance,
@@ -1699,7 +1841,7 @@ class ModeMixin:
         return self._stages(), True
 
     def _show_stage_row(self):
-        """Fills the stage row of the Upscale / Refine box (see _stage_row) or hides it with its line."""
+        """Fills the stage row of the Upscale / Refine box (see _stage_row) or hides it."""
         row, live = self._stage_row()
         self._stage_row_live = live and bool(row)
         was = bool(self.f_stage_row.winfo_manager())
@@ -1710,11 +1852,10 @@ class ModeMixin:
                 cb.pack(side="left", padx=(0, 12))
             else:
                 cb.pack_forget()
-        for w in (self.f_stage_row, self.sep_stage_row):
-            if row:
-                w.grid()
-            else:
-                w.grid_remove()
+        if row:
+            self.f_stage_row.grid()
+        else:
+            self.f_stage_row.grid_remove()
         if was != bool(row) and getattr(self, "_sized", False):
             self._fit_height()
 
@@ -1806,7 +1947,9 @@ class ModeMixin:
                 self.root.after_idle(self._fit_height)
 
     def _start_denoise_value(self) -> float:
-        """What the run gets: below 1.0 only in Text to image."""
+        """What the run gets: below 1.0 only in Text to image, and the value of Subtle / Strong in Vary Image."""
+        if self.v_mode.get() == "vary":
+            return self._vary_denoise()
         if self.v_mode.get() != "txt2img":
             return 1.0
         try:
@@ -1905,6 +2048,7 @@ class ModeMixin:
         if alone != getattr(self, "_alone_shown", False):
             self._alone_shown = alone
             self._show_loras()
+            self._show_advanced()
             if getattr(self, "_sized", False):
                 self._fit_height()
         on(self.w_adv["Base res."], not scale)  # the picture goes in at its own size
@@ -1994,9 +2138,18 @@ class ModeMixin:
         built_in = (
             has_lora and variant is not None and variant.lora_off
         )  # Qwen Turbo: the LoRA is in the file (user 20.11.)
+        pruna = self._pruna_on()  # Qwen Remove with the Pruna LoRA: it needs the Turbo LoRA on (19.12.)
         if built_in:
             self.v_turbo.set(False)
-        self.cb_turbo.configure(state="normal" if has_lora and not built_in else "disabled", text=self._lora_label())
+        elif pruna and not self.v_turbo.get():
+            self.v_turbo.set(True)
+            self._sync_sampler_fields()
+            base = getattr(self, "_adv_base", None)
+            if base is not None:
+                base["turbo"] = True  # set by PxC, not by the user: no blue dot
+        self.cb_turbo.configure(
+            state="normal" if has_lora and not built_in and not pruna else "disabled", text=self._lora_label()
+        )
         # (no LoRA of its own in this workflow: _update_options_box hides its row, no greyed-out box)
         if self.v_workflow.get() != self._lora_wf:  # another workflow: the slider starts at the value it ships with
             self._lora_wf = self.v_workflow.get()
@@ -2013,7 +2166,7 @@ class ModeMixin:
             spec.steps_tip if spec else ""
         )
         tip = next((t for t in (lora_tip(x) for x in self._wf_templates()) if t), "")
-        self.tt_turbo.text = (variant.tip if built_in else "") or tip or LORA_TIP
+        self.tt_turbo.text = PRUNA_LORA_TIP if pruna else ((variant.tip if built_in else "") or tip or LORA_TIP)
         if self._steps_fixed(variant):
             self.tt_steps.text = STEPS_FIXED_TIP
         stages = self._stages()
@@ -2128,11 +2281,13 @@ class ModeMixin:
         speed = (bool(self.v_turbo.get()) or not self._has_lora_switch()) and not (
             variant is not None and variant.lora_off
         )
-        key = (self.v_workflow.get(), speed, variant.file if variant else "")
+        # the function too: Edit, Fill and Remove share one workflow, and Steps typed in one ran in the others
+        key = (self.v_workflow.get(), self.v_mode.get(), speed, variant.file if variant else "")
         vals = {}
         tpls = self._wf_templates()
         for t in tpls:
-            vals = sampler_values(t if speed else bypass_lora(t))
+            # a model that takes only the picture (Kandinsky) has a sampler in its graph, but nothing to set
+            vals = {} if self._picture_only() else sampler_values(t if speed else bypass_lora(t))
             if vals:
                 break
         # Z-Image Turbo: CFG 1 only (user 3.12.: "grau"); its Base variant takes a CFG (user 9.12.)
@@ -2209,10 +2364,10 @@ class ModeMixin:
         """The "Enhance my Prompt with LLM" row is shown only where the workflow has a text model that writes the prompt and the
         function takes the user's own prompt (not in NO_LLM_MODES), and not where the model leaves it out (Model.enhance_off)."""
         m = self._model()
+        mode = self.v_mode.get()
+        tick = m is not None and getattr(m.modes.get(mode), "writer_tick", False)  # Ideogram 4.6 Sketch: its own tick
         return (
-            self.v_mode.get() not in NO_LLM_MODES
-            and (m is None or self.v_mode.get() not in m.enhance_off)
-            and self._has_text_model()
+            (mode not in NO_LLM_MODES or tick) and (m is None or mode not in m.enhance_off) and self._has_text_model()
         )
 
     def _has_text_model(self) -> bool:

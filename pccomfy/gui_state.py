@@ -6,7 +6,8 @@ import os
 import socket
 import time
 
-from . import comfyaddr, comfystart, kandinsky, models, photocraft
+from . import comfyaddr, comfystart, kandinsky, models, photocraft, smartres, vary
+from .gui_modes import FILL_WAY_ADD, FILL_WAY_EDIT
 from .gui_common import *  # noqa: F401,F403
 from .gui_common import __all__ as _ALL  # noqa: F401
 
@@ -23,6 +24,8 @@ COMFY_ASK_S = (
     5.0  # ComfyUI on another computer, or the list cannot see it (WSL, Docker), or it listens but did not answer:
 )
 # asked for real this often (user 12.12.: "bei comfy auf anderem pc alle 5 sekunden fragen reicht")
+# texts that say ComfyUI is down (comfy.py, ui_downloads.COMFY_NOT_RUNNING); dropped once it answers
+COMFY_DOWN_MARKERS = ("ComfyUI is not running", "No connection to ComfyUI", "does not answer. Is it running?")
 
 
 def show_comfy(app, up: bool, read):
@@ -141,8 +144,18 @@ class StateMixin:
         if not ok:
             self._comfy_read = None  # gone: when it comes back it is read again first
         show_comfy(self, ok, getattr(self, "_comfy_read", None))
+        self._clear_comfy_down_message(ok, back=not was)
         if ok and was is False:
             self.refresh()
+
+    def _clear_comfy_down_message(self, answered, back=True):
+        """ComfyUI answers: the "not running" / "does not answer" message in the status line is out of date and goes;
+        any other message stays. `back` False: it was there all along, so "does not answer" is a run's own timeout and
+        stays until it is read."""
+        shown = self.v_status.get()
+        markers = COMFY_DOWN_MARKERS if back else COMFY_DOWN_MARKERS[:-1]
+        if answered and any(m in shown for m in markers):
+            self._status("")
 
     def _watch_photocraft(self):
         """Where the window cannot be linked to PhotoCraft's window (Linux), it still closes with PhotoCraft: every WATCH_MS (1 s) a
@@ -173,7 +186,10 @@ class StateMixin:
             if self._pc_gone >= 2:
                 self._quit(ask=False)  # PhotoCraft is gone: no question, the window's runs stop (user 25.11.)
 
-    def refresh(self):
+    def refresh(self, clicked=False):
+        """Reads PhotoCraft's version and ComfyUI's lists in a thread. `clicked` (the Refresh button): a ComfyUI that is
+        not there is named in the status line; else only the dot turns red."""
+
         def work():
             info = {}
             try:
@@ -187,6 +203,7 @@ class StateMixin:
             except PhotoCraftError as e:
                 info["err"] = str(e)  # shown as a message; the footer has no PhotoCraft mark
             try:
+                self.comfy.system_stats()  # raises without ComfyUI; the lists below only come back empty then
                 info["ckpts"] = self.comfy.checkpoints()
                 info["samplers"] = self.comfy.samplers()
                 info["clips"] = self.comfy.clips()
@@ -195,7 +212,8 @@ class StateMixin:
                 info["comfy"] = True
             except ComfyError as e:
                 info["comfy"] = False
-                info.setdefault("err", str(e))
+                if clicked:
+                    info.setdefault("err", str(e))
             if info["comfy"]:
                 vram = getattr(
                     self.comfy, "vram_gb", None
@@ -208,6 +226,7 @@ class StateMixin:
     def _apply_refresh(self, info):
         if "comfy" in info:
             self._comfy_up = bool(info["comfy"])
+        self._clear_comfy_down_message(info.get("comfy"))
         self._comfy_read = bool(info.get("comfy"))
         show_comfy(self, self._comfy_read, self._comfy_read)
         if info.get("ckpts") and self.v_ckpt.get() not in info["ckpts"]:
@@ -289,6 +308,8 @@ class StateMixin:
             "cfg": float(self.v_cfg.get()),
             "denoise": float(self.v_denoise.get()),
             "start_denoise": round(float(self.v_start_denoise.get()), 1),
+            "vary": self.v_vary.get(),
+            "made_of": self.v_made_of.get().strip(),
             "seed": int(self.v_seed.get()),
             "writer_seed": self._writer_seed_value(),
             "variants": int(self.v_variants.get()),
@@ -298,6 +319,8 @@ class StateMixin:
             "context": float(self.v_context.get()),
             "native": bool(self.v_native.get()),
             "native_mp": round(float(self.v_native_mp.get()), 1),
+            "res_level": smartres.as_scale(self.v_res_level.get()),
+            "res_auto": bool(self.v_res_auto.get()),
             "ref_native": bool(self.v_ref_native.get()),
             "ref_mp": round(float(self.v_ref_mp.get()), 1),
             "gen_mp": int(self.v_gen_mp.get()),
@@ -308,6 +331,8 @@ class StateMixin:
             "scale": self._scale(),
             "creativity": self._creativity(),
             "enhance": bool(self.v_enhance.get()),
+            "enhance_fill": bool(self.v_enhance_fill.get()),
+            "fill_way": self.v_fill_way.get() if hasattr(self, "v_fill_way") else "add",
             "reroll_every": bool(self.v_reroll_every.get()),
             "turbo": bool(self.v_turbo.get()),
             "stage_on": bool(self.v_stage.get()),
@@ -363,6 +388,8 @@ class StateMixin:
         put(self.v_denoise, "denoise", float)
         put(self.v_start_denoise, "start_denoise", lambda v: min(1.0, max(0.1, round(float(v) * 10) / 10)))
         self._on_start_denoise()
+        put(self.v_vary, "vary", vary.Strength)
+        put(self.v_made_of, "made_of", str)
         put(self.v_seed, "seed", int)
         put(
             self.v_writer_seed, "writer_seed", lambda v: max(0, int(v))
@@ -373,6 +400,8 @@ class StateMixin:
         put(self.v_res, "base_res", int)
         put(self.v_native, "native", bool)
         put(self.v_native_mp, "native_mp", float)
+        put(self.v_res_level, "res_level", smartres.as_scale)
+        put(self.v_res_auto, "res_auto", bool)
         put(self.v_ref_native, "ref_native", bool)
         put(self.v_ref_mp, "ref_mp", float)
         put(self.v_gen_mp, "gen_mp", int)
@@ -385,6 +414,7 @@ class StateMixin:
         put(self.v_creativity, "creativity", kandinsky.clamp_creativity)
         self._on_creativity()
         put(self.v_enhance, "enhance", bool)
+        put(self.v_enhance_fill, "enhance_fill", bool)
         put(self.v_reroll_every, "reroll_every", bool)
         put(self.v_turbo, "turbo", bool)
         put(self.v_stage, "stage_on", bool)
@@ -420,6 +450,16 @@ class StateMixin:
         self._on_mode_ui()
         self._on_workflow()
         self._sync_model()
+        self._sync_sampler_fields()  # with the run's function and model known, so a later call leaves its values alone
+        put(self.v_steps, "steps", int)
+        put(self.v_cfg, "cfg", float)
+        put(self.v_denoise, "denoise", float)
+        put(self.v_sampler, "sampler", str)
+        put(self.v_scheduler, "scheduler", str)
+        self._values_model = self.v_model.get()
+        if s.get("fill_way") in (FILL_WAY_ADD, FILL_WAY_EDIT) and self.fill_ways_offered():
+            self.v_fill_way.set(s["fill_way"])  # after the page is up: entering Fill starts with "Add something new"
+            self._on_fill_way()
         if (
             "loras" in s
         ):  # a run from History: its LoRAs go into the list of its model, so after the model is set (27.11.)
@@ -445,6 +485,8 @@ class StateMixin:
                 "base_res": req.base_res,
                 "native": req.native,
                 "native_mp": req.native_mp,
+                "res_level": smartres.as_scale(self.v_res_level.get()),
+                "res_auto": bool(self.v_res_auto.get()),
                 "gen_mp": int(self.v_gen_mp.get()),
                 "downsize": bool(self.v_downsize.get()),
                 "context": req.context,

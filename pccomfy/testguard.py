@@ -47,6 +47,37 @@ def is_test_script() -> bool:
     return False
 
 
+def from_tests_folder() -> bool:
+    """True for every script started from a folder named `tests`, the manual `live_*.py` checks included. Those copy the
+    real settings (with "Start ComfyUI when PxC starts") and point a dry run at a dead port, so their window started the
+    user's ComfyUI a second time. A probe script elsewhere that imports one of them does the same, so a module loaded
+    from this repo's own tests folder counts too (not any folder of that name: numpy loads files from one)."""
+    main = sys.argv[0] if getattr(sys, "argv", None) else ""
+    return Path(main).resolve().parent.name == "tests" or _repo_tests_loaded() or is_test_script()
+
+
+def may_save_to(folder) -> bool:
+    """False when a script from the tests folder (`live_*.py` too) would save outside the temp folder by itself:
+    those copy the real settings, and the user's save folder filled up with made-up pictures."""
+    if not from_tests_folder():
+        return True
+    return Path(tempfile.gettempdir()).resolve() in Path(folder).resolve().parents
+
+
+def is_pxc_itself() -> bool:
+    """True when the main script is PxC: pxc.pyw (every shortcut, menu entry and pxc.sh) or ``python -m pccomfy``. Probe
+    scripts that opened the window with the user's own settings started ComfyUI again and again; a list of what may
+    start it cannot miss one."""
+    main = Path(sys.argv[0] if getattr(sys, "argv", None) else "")
+    return main.name.lower() == "pxc.pyw" or (main.name == "__main__.py" and main.resolve().parent.name == "pccomfy")
+
+
+def _repo_tests_loaded() -> bool:
+    own = os.path.normcase(str(Path(__file__).resolve().parent.parent / "tests"))
+    files = [getattr(m, "__file__", None) for m in list(sys.modules.values())]
+    return any(isinstance(f, str) and os.path.normcase(os.path.dirname(os.path.abspath(f))) == own for f in files)
+
+
 DEAD_PORT = 1  # the tests' "nothing listens here" port for ComfyUI and PhotoCraft (49 test files, 24.11.)
 _LOCAL = {"127.0.0.1", "localhost", "::1"}
 _patched = False

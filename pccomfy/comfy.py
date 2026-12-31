@@ -452,24 +452,8 @@ class ComfyUI:
             "upscale_model": self._choices("UpscaleModelLoader", "model_name"),
             "checkpoint": self._choices("CheckpointLoaderSimple", "ckpt_name"),  # SAM 3 for Pick object (25.11.)
         }
-        out.update(self._kandinsky_folders())
         out["nodes"] = NodeProbe(self, classes)
         return out
-
-    def _kandinsky_folders(self) -> dict:
-        """The folders Kandinsky ImageSR needs (kandinsky.read). ComfyUI names them at /experiment/models; on another computer
-        it is also asked in which of them each diffusion model lies."""
-        from . import comfyaddr, kandinsky
-
-        def ask(path):
-            try:
-                return self._json(path)
-            except (ComfyError, ValueError, AttributeError, TypeError):
-                return None  # an old ComfyUI without that list: the model counts as missing
-
-        return kandinsky.read(
-            ask("/experiment/models"), comfyaddr.is_local(self.url), lambda: ask("/experiment/models/diffusion_models")
-        )
 
     # ---------- image I/O ----------
 
@@ -791,11 +775,8 @@ class ComfyUI:
 
     @staticmethod
     def _node_error(message, lead: str) -> str:
-        """The text of a run that failed in a node: ComfyUI's message behind `lead`, or PxC's own words where it has some."""
-        from . import kandinsky
-
-        own = kandinsky.explain(message)
-        return own if own != str(message or "") else f"{lead}{message}"
+        """The text of a run that failed in a node: ComfyUI's message behind `lead`."""
+        return f"{lead}{message}"
 
     def _settled_history(self, prompt_id: str) -> dict:
         """The /history entry of a finished run, asked again until ComfyUI has written it (see HISTORY_SETTLE_S). The

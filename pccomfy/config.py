@@ -6,10 +6,13 @@ import copy
 import json
 import os
 import sys
+import threading
+import time
 from pathlib import Path
 
 from . import __version__ as APP_VERSION
 from .hostos import IS_WINDOWS
+from .safefile import atomic_write_text, keep_damaged
 from .testguard import dead_port_fails_fast, isolate_home
 
 if sys.version_info >= (3, 11):
@@ -125,6 +128,13 @@ def _merge(base: dict, over: dict) -> dict:
 CONTROL_PORT_KEY = "control_port"  # settings.json: the port PxC chose when the default one could not be used (launcher)
 
 
+CONFIG_BROKEN = (
+    "PxC cannot read its config file:\n{file}\n{error}\n\n"
+    "Put Windows paths in single quotes: exe = 'C:\\path\\to\\photocraft.exe'\n"
+    "Correct the file, or rename it to start with the default settings."
+)
+
+
 def load(path: str | Path | None = None) -> dict:
     """The defaults with config.toml over them (a copy: callers may change it). photocraft.port_source says where the control
     port comes from: "file" (config.toml names it, PxC never changes it), "remembered" (PxC chose it once because 7878 was
@@ -132,8 +142,7 @@ def load(path: str | Path | None = None) -> dict:
     p = Path(path).expanduser() if path else CONFIG_FILE
     own = {}
     if p.exists():
-        with open(p, "rb") as f:
-            own = tomllib.load(f)
+        own = tomllib.loads(p.read_text(encoding="utf-8-sig"))  # Notepad may save it with a BOM
     cfg = _merge(DEFAULTS, own)
     pcc = cfg["photocraft"]
     if "port" in (own.get("photocraft") or {}):
@@ -154,27 +163,31 @@ def load_state() -> dict:
         return {}
 
 
-_WRITE_ERROR = ""  # the last failed write of a config file ("<file>: <reason>"), "" while all went well
+# "write": the last failed read or write of a config file ("<file> (<reason>)"), "" while all went well;
+# "damaged": set when a damaged settings.json was put aside, check_version shows it once
+_PROBLEM = {"write": "", "damaged": ""}
+
+
+def _remember_error(path: Path, e: OSError) -> None:
+    _PROBLEM["write"] = f"{path} ({e.strerror or type(e).__name__})"
 
 
 def write_error() -> str:
     """The last failed write of state.json / settings.json (read-only folder, full disk, ...), else ""; shown at the start and in the report."""
-    return _WRITE_ERROR
+    return _PROBLEM["write"]
 
 
 def _write_json(path: Path, data: dict) -> bool:
     """Writes a config file with the plugin's version in it ("_version"); a failure is remembered, not raised."""
-    global _WRITE_ERROR
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
         text = json.dumps({**data, "_version": APP_VERSION}, indent=2, ensure_ascii=False)
         _JSON_CACHE.pop(str(path), None)
-        path.write_text(text, encoding="utf-8")
+        atomic_write_text(path, text)
         _remember(path, text)
-        _WRITE_ERROR = ""
+        _PROBLEM["write"] = ""
         return True
     except OSError as e:
-        _WRITE_ERROR = f"{path} ({e.strerror or type(e).__name__})"
+        _remember_error(path, e)
         return False
 
 
@@ -207,12 +220,39 @@ def _read_cached(path: Path) -> str:
     return text
 
 
-def load_settings() -> dict:
-    try:
-        d = json.loads(_read_cached(SETTINGS_FILE))
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
+_SETTINGS_LOCK = threading.RLock()  # read, change and write settings.json as one step
+
+
+def _read_settings() -> dict | None:
+    """The settings; {} when there is no file, or a damaged one, which is kept as settings.json.bad. None when the
+    file is there but cannot be read now: nobody may write over it then."""
+    with _SETTINGS_LOCK:
+        for attempt in range(3):
+            try:
+                d = json.loads(_read_cached(SETTINGS_FILE))
+                if isinstance(d, dict):
+                    return d
+                break
+            except (FileNotFoundError, NotADirectoryError):
+                return {}
+            except ValueError:  # half a file, or not text at all
+                break
+            except OSError as e:
+                if attempt == 2:
+                    _remember_error(SETTINGS_FILE, e)
+                    return None
+                time.sleep(0.05)
+        try:
+            bad = keep_damaged(SETTINGS_FILE)
+        except OSError as e:
+            _remember_error(SETTINGS_FILE, e)
+            return None
+        _PROBLEM["damaged"] = f"{SETTINGS_FILE.name} was damaged and is kept as {bad.name}; your settings start empty."
         return {}
+
+
+def load_settings() -> dict:
+    return _read_settings() or {}
 
 
 def save_settings(settings: dict) -> None:
@@ -225,12 +265,16 @@ def check_version() -> str:
     cannot be written says so here (it would otherwise lose every setting without a word)."""
     from . import appinfo
 
-    s = load_settings()
+    s = _read_settings()
+    if s is None:
+        return f"Settings could not be read: {write_error()}."
     had = SETTINGS_FILE.exists() or STATE_FILE.exists()
     _kind, text = appinfo.version_change(s.get("_version"), APP_VERSION, had)
+    if _PROBLEM["damaged"]:
+        text, _PROBLEM["damaged"] = _PROBLEM["damaged"], ""
     if s.get("_version") != APP_VERSION:
         if not _write_json(SETTINGS_FILE, {k: v for k, v in s.items() if k != "_version"}):
-            text = f"{text} Settings could not be saved: {_WRITE_ERROR}.".strip()
+            text = f"{text} Settings could not be saved: {write_error()}.".strip()
     return text
 
 
@@ -239,12 +283,15 @@ def get_setting(key: str, default=None):
 
 
 def set_setting(key: str, value) -> None:
-    s = load_settings()
-    if value is None:
-        s.pop(key, None)
-    else:
-        s[key] = value
-    save_settings(s)
+    with _SETTINGS_LOCK:
+        s = _read_settings()
+        if s is None:
+            return
+        if value is None:
+            s.pop(key, None)
+        else:
+            s[key] = value
+        save_settings(s)
 
 
 def model_map() -> dict:

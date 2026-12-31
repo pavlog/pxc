@@ -8,7 +8,18 @@ import os
 import random
 
 from . import hostos, winlink
-from .gui_common import *  # noqa: F401,F403
+from .gui_common import (
+    ACCENT_TEXT,
+    BG,
+    Tooltip,
+    cfgmod,
+    focus_on_click,
+    font,
+    later,
+    stay_above,
+    tk,
+    ttk,
+)
 from .gui_common import __all__ as _ALL  # noqa: F401
 from .gui_theme import SMALL_ICON_PX
 from .tips import TIPS
@@ -206,7 +217,9 @@ class TipsMixin:
         """The window: the tip, the arrows, the tick and "OK". The tick is saved at once, so it also holds when the window is just closed."""
         win = tk.Toplevel(self.root, **hostos.TOP_KW)
         win.title("Tip of the day")
-        hostos.frameless(win)  # (macOS: -stylemask, 8.12.) no title bar (user 31.10.); the thin frame keeps it visible
+        managed = (
+            hostos.frameless(win) == "managed"
+        )  # (macOS: -stylemask, 8.12.) no title bar (user 31.10.); the thin frame keeps it visible
         win.configure(bg=BG, highlightthickness=1, highlightbackground="#5c5c5c")
         self._tip_win = win
         v_hide = tk.BooleanVar(value=tips_hidden())
@@ -245,14 +258,14 @@ class TipsMixin:
         )
         self._tip_back.pack(side="left")
         self._tip_back.configure(state="disabled")
-        Tooltip(self._tip_back, "The tip before.")
+        Tooltip(self._tip_back, "Previous tip")
         nxt = ttk.Button(
             nav,
             **self._icon_opts("chevron-right", ACCENT_TEXT, px=SMALL_ICON_PX),
             command=lambda: self._tip_step(1),
         )
         nxt.pack(side="left", padx=(self._keep(4), 0))
-        Tooltip(nxt, "The next tip.")
+        Tooltip(nxt, "Next tip")
         ttk.Checkbutton(
             row,
             text=HIDE_TEXT,
@@ -276,7 +289,8 @@ class TipsMixin:
             # and lies above PhotoCraft only, not above every other program (user 4.11.). Without that link (Linux, or "always
             # on top" off) the popup is topmost only if the plugin is: the log of 2.11. showed it mapped beside the plugin yet
             # not seen, behind PhotoCraft.
-            win.attributes("-topmost", bool(self.v_top.get()) and not winlink.available())
+            # A window the window manager manages (Linux, hostos.frameless) stays above the plugin by itself.
+            win.attributes("-topmost", bool(self.v_top.get()) and not winlink.available() and not managed)
             self._tip_target = f"{w}x{h}+{x}+{y}"
             win.geometry(
                 self._tip_target

@@ -14,20 +14,34 @@ from pathlib import Path
 from tkinter import ttk
 
 from . import comfyaddr, comfydir, comfystart, jobqueue, savefile, spacing
-from .gui_common import *  # noqa: F401,F403
+from .gui_common import (
+    LORAS_OFF_TIP,
+    SAVE_AUTO_CROP_TIP,
+    SAVE_AUTO_EDIT_TIP,
+    SAVE_AUTO_LABEL,
+    SAVE_AUTO_TIP,
+    SAVE_COMFY_OUTPUT,
+    SAVE_COMFY_UNKNOWN,
+    SAVE_IMAGE_KEY,
+    Tooltip,
+    cfgmod,
+    idle,
+)
 from .gui_common import __all__ as _ALL  # noqa: F401
+from .ui_other_reset import OtherResetMixin
 
 YAML_TIP = (
     "Only if your ComfyUI reads an extra_model_paths.yaml that PxC does not find by itself. PxC finds the one next to "
     "the models folder and the one given with --extra-model-paths-config."
 )
 START_TIP = "Runs the start file now. PxC connects as soon as ComfyUI answers. Only for ComfyUI on this computer."
+WRAP_W = 480  # the width of a text on the page (SETTINGS_W without its side gaps and the scroll bar)
 START_TIP_REMOTE = (
     "The ComfyUI address is another computer. PxC can only start a ComfyUI on this one: start it there by hand."
 )
 
 
-class OtherSettingsMixin:
+class OtherSettingsMixin(OtherResetMixin):
     def _other_settings(self, parent):
         """The tab "Other settings" (user 1.11.; sections since 20.11.): the section PxC version (user 29.11.: the version line,
         "Check for updates" and "Check now" with the answer beside it, then "Update X available" while one is known), then
@@ -174,6 +188,9 @@ class OtherSettingsMixin:
         )
         b.pack(side="left")
         Tooltip(b, "Where Save image puts the files.")
+        b = self.b_save_open = ttk.Button(btns, text="Open", style="SetSmall.TButton", command=self.open_save_folder)
+        b.pack(side="left", padx=(6, 0))
+        Tooltip(b, "Opens this folder.")
         b = self.b_save_default = ttk.Button(
             btns, text="Default", style="SetSmall.TButton", command=self._save_folder_default
         )
@@ -401,7 +418,7 @@ class OtherSettingsMixin:
         e = self.e_owner_name = ttk.Entry(row, textvariable=self.v_owner_name, width=24, style="Field.TEntry")
         e.pack(side="left")
         e.bind("<ButtonPress-1>", lambda ev: idle(e, self._force_focus, e), add="+")
-        Tooltip(e, "Other PCs on the same ComfyUI see this name on your batch jobs. Empty: your login name.")
+        Tooltip(e, "Other PCs connected to this ComfyUI see this name on your batch jobs. Empty: your login name.")
         self.lbl_owner_name = ttk.Label(row, text="", style=SET_STYLES["muted"])
         self.lbl_owner_name.pack(side="left", padx=(8, 0))
         self.v_owner_name.trace_add("write", lambda *a: self._owner_name_changed())
@@ -543,7 +560,7 @@ class OtherSettingsMixin:
         cb.bind("<<ComboboxSelected>>", lambda e: self._ui_scale_pick())
         Tooltip(
             cb,
-            "Size of the PxC window, from 50 % to 300 %. Auto follows your system. Pick a value if the window is too big or too small. 100 % is the size your system gives; 120 % is a fifth bigger, 80 % a fifth smaller (on Windows). Counts from the next start.",
+            "Size of the PxC window, from 50 % to 300 %. Auto follows your system. Pick a value if the window is too big or too small. On Windows the value counts from your system's size: 120 % is a fifth bigger, 80 % a fifth smaller. On Linux and macOS, 100 % is the normal size. Counts from the next start.",
         )
         self.lbl_ui_scale = ttk.Label(row, text="", style=SET_STYLES["muted"])
         self.lbl_ui_scale.pack(side="left", padx=(8, 0))
@@ -552,6 +569,9 @@ class OtherSettingsMixin:
         """Saves the choice ("Auto" forgets it) and says that the plugin has to be started again."""
         v = self.v_ui_scale.get()
         cfgmod.set_setting("ui_scale", None if v == "Auto" else int(v.split()[0]) / 100)
+        self._ui_scale_note()
+
+    def _ui_scale_note(self):
         try:
             self.lbl_ui_scale.configure(text="Applies the next time you start PxC.")
         except (tk.TclError, AttributeError):
@@ -605,7 +625,7 @@ class OtherSettingsMixin:
         self.lbl_comfy_msg = ttk.Label(found, text="", style=SET_STYLES["muted"])
         self.lbl_comfy_msg.pack(side="left", padx=(4, 0))
         self.lbl_comfy_note = ttk.Label(
-            box, text="", style=SET_STYLES["muted"], justify="left", wraplength=self._px(520)
+            box, text="", style=SET_STYLES["muted"], justify="left", wraplength=self._px(WRAP_W)
         )
         self._comfy_seq = 0  # the note below is packed only while it has text (no empty line, user 6.11.)
         self._comfy_address_check(apply=False)  # shows at once whether the address in use answers
@@ -620,7 +640,7 @@ class OtherSettingsMixin:
         outer.pack(side="top", fill="x", padx=14, pady=(10, 0))
         box = self.f_comfy_start = ttk.Frame(outer)
         self.lbl_comfy_remote = ttk.Label(
-            outer, text=START_TIP_REMOTE, style=SET_STYLES["muted"], justify="left", wraplength=self._px(520)
+            outer, text=START_TIP_REMOTE, style=SET_STYLES["muted"], justify="left", wraplength=self._px(WRAP_W)
         )
         ttk.Label(box, text="ComfyUI start file", style="SetText.TLabel").pack(anchor="w")
         row = ttk.Frame(box)
@@ -633,9 +653,7 @@ class OtherSettingsMixin:
         ent.bind("<ButtonPress-1>", lambda e: idle(ent, self._force_focus, ent), add="+")
         b_pick = ttk.Button(row, text="Choose…", style="SetSmall.TButton", command=self._comfy_start_pick)
         b_pick.pack(side="left", padx=(8, 0))
-        Tooltip(
-            b_pick, "The file you start ComfyUI with: for the portable ComfyUI e.g. run_nvidia_gpu.bat in its folder."
-        )
+        Tooltip(b_pick, "The file you start ComfyUI with: e.g. run_nvidia_gpu.bat in the portable ComfyUI folder.")
         self.b_comfy_start = ttk.Button(
             row, text="Start ComfyUI", style="SetSmall.TButton", command=self._comfy_start_now
         )
@@ -666,7 +684,7 @@ class OtherSettingsMixin:
         # the note ("Start file found" …) right under the path row, over the tick (G88, user 14.12.), packed only while it
         # has text (G72, user 12.12.: no empty line)
         self.lbl_comfy_start = ttk.Label(
-            box, text="", style=SET_STYLES["muted"], justify="left", wraplength=self._px(520)
+            box, text="", style=SET_STYLES["muted"], justify="left", wraplength=self._px(WRAP_W)
         )
         self._comfy_start_show()
         self._extra_yaml_row(box)  # in the start file box: hidden with it while ComfyUI is on another computer
@@ -688,7 +706,7 @@ class OtherSettingsMixin:
         b_clear.pack(side="left", padx=(8, 0))
         Tooltip(b_clear, "Forgets the yaml file chosen here. The ones PxC finds by itself stay.")
         self.lbl_extra_yaml = ttk.Label(
-            box, text="", style=SET_STYLES["muted"], justify="left", wraplength=self._px(520)
+            box, text="", style=SET_STYLES["muted"], justify="left", wraplength=self._px(WRAP_W)
         )
         self.lbl_extra_yaml.pack(anchor="w", pady=(4, 0))
         self._extra_yaml_show()

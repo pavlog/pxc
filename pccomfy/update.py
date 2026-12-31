@@ -4,7 +4,7 @@ A1: at the start, at most once a day (`due`), in the background; A2: the button 
 GitHub releases of the public repo (`RELEASES_API`) for the latest release; GitHub sees the IP address and the user agent
 "PxC/<version>", nothing else. The tick "Check for updates" (Other settings, ticked from the factory) switches A1 off.
 B1: the line in Other settings opens the release page; the steps stand under it. B3: a folder from `git clone` of the public
-repo is updated with `git pull --ff-only` (`git_update`); forks require an explicit local URL pin.
+repo is updated with `git pull --ff-only` (`git_update`); never in any other git folder (the private working repo).
 
 A test script never reaches GitHub (`fetch_latest` refuses the real address under testguard); tests start their own server."""
 
@@ -24,7 +24,7 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import __version__, appinfo, config, testguard
+from . import __version__, appinfo, config, hostos, testguard
 
 REPO = "phil-haderer/pxc"
 RELEASES_API = f"https://api.github.com/repos/{REPO}/releases/latest"
@@ -46,14 +46,19 @@ KEY_LAST = "update_last_check"  # time.time() of the last automatic check
 KEY_FOUND = "update_found"  # the last newer release found: {"version", "url"} (the blue dot survives a restart)
 
 UPDATE_STEPS = {
-    # the ZIP holds one folder (pxc-<version>, PxC): its content goes into the PxC folder, not the folder itself (user 26.11.);
-    # {folder} is this install's own folder, so the user sees where (user 28.11., F9: "mach es klarer, was ist this folder")
-    "zip": "To update: download Source code (zip) on the release page. Open it and copy everything in its folder "
-    "pxc-<version> into your PxC folder {folder} (replace the files). Then restart PxC. Your settings stay.",
+    # The ZIP holds one folder: its content goes into the PxC folder, not the folder itself. {folder} is this install's own
+    # folder, so the user sees where. PxC is closed after the download: closed first, these steps would be off the screen.
+    "zip": "To update: download Source code (zip) on the release page. Close PxC. Open the ZIP and copy everything in "
+    "its folder pxc-<version> into your PxC folder {folder} (replace the files). Then start PxC again. "
+    "Your settings stay.",
+    "mac": "To update: download pxc-<version>-macos.zip on the release page. Close PxC. Open the ZIP and copy "
+    "everything in its folder pxc into your PxC folder {folder} (replace the files). Then start PxC again. "
+    "Your settings stay.",
     "git": "Update now runs git pull in your PxC folder {folder}; then restart PxC.",
-    # the portable ZIP (docs/plan/portable.md PT7, user 26.11.): no setup script, the ZIP brings its own Python
-    "portable": "To update: download the portable ZIP on the release page. Open it and copy everything in its folder PxC "
-    "into your PxC folder {folder} (replace the files). Then restart PxC. Your settings in data stay.",
+    # the portable ZIP brings its own Python: no setup script
+    "portable": "To update: download the portable ZIP on the release page. Close PxC. Open the ZIP and copy everything "
+    "in its folder PxC into your PxC folder {folder} (replace the files). Then start PxC again. "
+    "Your settings in data stay.",
 }
 
 
@@ -240,30 +245,25 @@ def _git(root: Path, *args, timeout: float = 60) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=timeout, **kw)
 
 
+from .forkupdate import allow_pinned_fork  # noqa: E402  (fork: pxc.updateFork, see forkupdate.py)
+
+
+@allow_pinned_fork
 def install_kind(root: Path = ROOT) -> str:
     """ "portable" for the portable ZIP (portable.txt next to the code, docs/plan/portable.md), "git" for a clone of the
-    public repo on its main branch with git on PATH, else "zip" (B1: the release page)."""
+    public repo on its main branch with git on PATH, else the ZIP of the release page: "mac" on macOS, or "zip"."""
+    by_zip = "mac" if hostos.IS_MAC else "zip"
     if config.is_portable(root):
         return "portable"
     if not (root / ".git").exists() or not shutil.which("git"):
-        return "zip"
+        return by_zip
     try:
         branch = _git(root, "rev-parse", "--abbrev-ref", "HEAD", timeout=10).stdout.strip()
         remote = _git(root, "config", "--get", f"branch.{branch}.remote", timeout=10).stdout.strip()
         url = _git(root, "remote", "get-url", remote, timeout=10).stdout.strip() if remote else ""
     except (OSError, subprocess.SubprocessError):
-        return "zip"
-    if branch != "main" or not url:
-        return "zip"
-    if is_public_repo_url(url):
-        return "git"
-    # Only trust the exact fork URL explicitly approved in this local clone.
-    try:
-        pin = _git(root, "config", "--local", "--get", "pxc.updateFork", timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return "zip"
-    return "git" if (pin.returncode == 0 and pin.stdout.strip() == url
-                     and re.fullmatch(r"https://github\.com/[a-zA-Z0-9-]+/pxc(?:\.git)?", url)) else "zip"
+        return by_zip
+    return "git" if branch == "main" and is_public_repo_url(url) else by_zip
 
 
 def is_public_repo_url(url: str) -> bool:

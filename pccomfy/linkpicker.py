@@ -13,7 +13,7 @@ from __future__ import annotations
 import tkinter as tk
 from collections.abc import Callable
 
-from . import hostos
+from . import exactfont, hostos
 from .gui_common import (
     ACCENT,
     DONE_GREEN,
@@ -200,9 +200,7 @@ class LinkPicker:
     def _chars(self, root, px) -> int:
         """The list is as wide as its longest line (names are never cut), at most the screen less a margin."""
         try:
-            import tkinter.font as tkfont
-
-            f = tkfont.Font(root=root, font=font(9))
+            f = exactfont.make(font(9), root)
             longest = max((f.measure(self._line(n)) for n in self.cands), default=0)
             room = root.winfo_vrootwidth() - px(120)
             return max(40, int(min(longest + px(40), room) / max(1, f.measure("0"))) + 1)
