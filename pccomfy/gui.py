@@ -24,6 +24,7 @@ from .gui_smartres import SmartResMixin
 from .gui_reset import ResetMixin
 from .gui_vary import VaryMixin
 from .gui_background import BackgroundRowMixin
+from .gui_harmonize import HarmonizeRowMixin
 from . import clipboard
 from .popmenu import PopMenu
 from . import hostos, icons, jobqueue, kandinsky, maclink, savefile, sdxl, spacing, startlog, smartres, x11link
@@ -64,6 +65,7 @@ class App(
     ResetMixin,
     VaryMixin,
     BackgroundRowMixin,
+    HarmonizeRowMixin,
 ):
     def __init__(self, cfg: dict):
         self.cfg = cfg
@@ -865,6 +867,7 @@ class App(
 
         self._build_vary_row(r)
         self._build_background_row(r)
+        self._build_harmonize_row(r)
         self.f_scale = ttk.Frame(r)
         # the factor as four small switches (user 29.10.): the chosen one is orange; a new document is said in the tooltip
         scale_tip = "How much larger the result is. Upscale opens it as a new document."

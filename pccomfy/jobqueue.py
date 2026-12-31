@@ -90,6 +90,8 @@ def window_fn(req) -> str:
         return "vary"
     if getattr(getattr(req, "background", None), "on", False):
         return "background"
+    if getattr(getattr(req, "harmonize", None), "on", False):
+        return "harmonize"
     layout = getattr(req, "box_layout", None)
     return "layout" if isinstance(layout, dict) and layout.get("boxes") else str(getattr(req, "mode", "") or "")
 

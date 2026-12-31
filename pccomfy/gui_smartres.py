@@ -1,5 +1,5 @@
 """Smart resolution in the window, labelled "Resolution" (docs/plan/qualitaet-hinweis.md), Ideogram 4.6 only: one row
-under Generate with, while Auto is off (from the start), a button "Auto" that switches it on, a
+under Generate with a switch "Auto" (blue = on, off from the start), a
 stepless slider from Fast (left) to four times its area (right), and at the right edge a coloured dot with a word
 that says how sharp the selection comes back. Fill with an empty field has no row (_smart_fixed).
 From the start the slider stands at its left end, the sizes of 1.3.10.
@@ -39,12 +39,13 @@ from .gui_common import (
     SMART_TIP_WHOLE,
     Slider,
     Tooltip,
+    bold_ipadx,
     smart_dot_tip,
 )
 
 SCALE_STEP = 0.05  # the slider's value is rounded to this (a scale of Fast's area)
-SMART_WATCH_MS = 500  # how often the selection is read (probe 19.12.: document.inspect takes about 2 ms)
-SMART_WATCH_BACKOFF_MS = 5000  # ... after PhotoCraft did not answer
+SMART_WATCH_MS = 200  # how often the selection is read (document.inspect takes 1 to 2 ms)
+SMART_WATCH_BACKOFF_MS = 1000  # ... after PhotoCraft did not answer
 SMART_TOP_KEY = "smart_res_top"  # settings.json: model -> the highest scale Auto may pick after an out-of-memory
 
 
@@ -53,7 +54,7 @@ class SmartResMixin:  # pylint: disable=too-few-public-methods,too-many-instance
     """The Smart resolution row of the main window."""
 
     def _build_smart_row(self, parent):
-        """One row like Context: label, (while Auto is off) "Auto", slider, then the dot and the word."""
+        """One row like Context: label, the switch "Auto", slider, then the dot and the word."""
         f = self.f_smart = ttk.Frame(parent)
         self._slider_row(f)
         lb = ttk.Label(f, text=SMART_LABEL, style="Muted.TLabel")
@@ -74,14 +75,10 @@ class SmartResMixin:  # pylint: disable=too-few-public-methods,too-many-instance
         self.lbl_smart_dot.pack(side="left", padx=(0, 4))
         self.lbl_smart_word = ttk.Label(tail, style="Muted.TLabel")
         self.lbl_smart_word.pack(side="left")
-        self.lbl_smart_auto = ttk.Button(
-            f,
-            text="Auto",
-            style="Small.TButton",
-            width=4,  # the theme's own minimum is far wider and would push the slider over the label
-            command=lambda: self.v_res_auto.set(True),
-            takefocus=False,
+        self.lbl_smart_auto = ttk.Checkbutton(  # a switch that always stands there: blue = on
+            f, text="Auto", style="Small.Toolbutton", variable=self.v_res_auto, takefocus=False
         )
+        self.lbl_smart_auto.grid(row=0, column=1, sticky="e", ipadx=bold_ipadx("Auto"))
         self.tt_smart_tip = [Tooltip(w, SMART_TIP) for w in (lb, sc)]
         self.tt_smart_auto = Tooltip(self.lbl_smart_auto, SMART_AUTO_TIP)
         self.tt_smart_dot = [Tooltip(w, "") for w in (self.lbl_smart_dot, self.lbl_smart_word)]
@@ -101,7 +98,7 @@ class SmartResMixin:  # pylint: disable=too-few-public-methods,too-many-instance
 
     def _smart_align(self):
         """Dot and word and Context's value box get the same column width, so both sliders end at the same place, and
-        "Auto" and the word coming and going move nothing. Where the fonts are wide (Linux) the slider gets shorter
+        the word coming and going moves nothing. Where the fonts are wide (Linux) the slider gets shorter
         instead of lying on the label. Without the Resolution row Context ends where every
         other slider ends; with an empty field (row hidden) it keeps its place, or it would jump while you type."""
         try:
@@ -109,7 +106,7 @@ class SmartResMixin:  # pylint: disable=too-few-public-methods,too-many-instance
             ctx_box = getattr(self, "lbl_context_go", None)
             if ctx_box is not None:
                 wide = max(wide, ctx_box.winfo_reqwidth())
-            auto = self.lbl_smart_auto.winfo_reqwidth()
+            auto = self.lbl_smart_auto.winfo_reqwidth() + 2 * bold_ipadx("Auto")
             self.f_smart.columnconfigure(1, minsize=auto)
             self.f_smart.columnconfigure(3, minsize=wide)
             self.f_smart.rowconfigure(0, minsize=self.lbl_smart_auto.winfo_reqheight())  # the button is the tallest
@@ -139,16 +136,8 @@ class SmartResMixin:  # pylint: disable=too-few-public-methods,too-many-instance
         return self._smart_word_px
 
     def _smart_auto_changed(self):
-        """Auto on: the small "Auto" goes and the slider follows the selection; off: "Auto" is shown."""
-        auto = bool(self.v_res_auto.get())
-        try:
-            if auto:
-                self.lbl_smart_auto.grid_remove()
-            elif not self.lbl_smart_auto.winfo_manager():
-                self.lbl_smart_auto.grid(row=0, column=1, sticky="e")
-        except (tk.TclError, AttributeError):
-            pass
-        self._smart_refresh(pick=auto)
+        """Switched on, the slider follows the selection; switched off, it stays where it is."""
+        self._smart_refresh(pick=bool(self.v_res_auto.get()))
 
     def _smart_busy(self) -> bool:
         """A run, a batch or a reading in flight: PhotoCraft is left alone."""

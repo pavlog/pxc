@@ -8,10 +8,12 @@ PhotoCraft). Standard library only: Windows asks iphlpapi (GetExtendedTcpTable),
 
 from __future__ import annotations
 
+import ctypes
 import os
 import socket
 import subprocess
 import sys
+from ctypes import wintypes
 
 LISTEN_HEX = "0A"  # /proc/net/tcp: state TCP_LISTEN
 TCP_TABLE_OWNER_PID_LISTENER = 3
@@ -78,9 +80,6 @@ _ROW_LAYOUT = {socket.AF_INET: (6, 2, 5), socket.AF_INET6: (14, 5, 13)}  # famil
 
 def _windows_table(family: int = socket.AF_INET) -> list[tuple[int, int]] | None:
     """(local port, pid) of every listening socket of one address family, None when Windows could not give the table."""
-    import ctypes
-    from ctypes import wintypes
-
     fn = ctypes.windll.iphlpapi.GetExtendedTcpTable
     fn.argtypes = [
         ctypes.c_void_p,
@@ -171,6 +170,44 @@ def _mac_pid(port: int, run=subprocess.run) -> int | None:
     return pids[0] if pids else None
 
 
+def _windows_exe(pid: int) -> str:
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = wintypes.HANDLE
+    k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k.QueryFullProcessImageNameW.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.LPWSTR,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    h = k.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return ""
+    try:
+        buf, n = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+        return buf.value if k.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)) else ""
+    finally:
+        k.CloseHandle(h)
+
+
+def exe_name(pid: int | None, run=subprocess.run) -> str:
+    """The file name of the program of a process ("photocraft.exe"), "" when it cannot tell."""
+    if not pid:
+        return ""
+    try:
+        if sys.platform == "win32":
+            path = _windows_exe(pid)
+        elif os.path.isdir("/proc/net"):
+            path = os.readlink(f"/proc/{pid}/exe")
+        else:
+            done = run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True, timeout=5, check=False)
+            path = done.stdout.strip()
+    except (OSError, AttributeError, subprocess.SubprocessError):
+        return ""
+    return path.replace("\\", "/").rsplit("/", 1)[-1]
+
+
 def listener_pid(port: int) -> int | None:
     """The pid of the process that listens on 127.0.0.1:`port` (any local address), None if none or it cannot tell."""
     try:
@@ -183,3 +220,38 @@ def listener_pid(port: int) -> int | None:
     except Exception:
         return None
     return None
+
+
+def port_open(host: str, port: int, timeout: float = 0.5) -> bool:
+    """Something accepts a connection there."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _listener_name(port: int) -> str:
+    return exe_name(listener_pid(port))
+
+
+def photocraft_answers(host: str, port: int, name_of=_listener_name, timeout: float = 2.0) -> bool:
+    """Something listens on the control port: is it PhotoCraft? Radarr has the same default port 7878, and PxC then
+    waited for a PhotoCraft that was never started. PhotoCraft answers any line with JSON ("authentication required");
+    the token is not sent, a stranger may read it. No answer in time (PhotoCraft busy or in a dialog): the name of the
+    program decides; when that is unknown too, it counts as PhotoCraft, as before."""
+    reply = b""
+    try:
+        with socket.create_connection((host, port), timeout=timeout) as s:
+            s.sendall(b'{"id": "who", "method": "session", "params": {}}\n')
+            while b"\n" not in reply and len(reply) < 4096:
+                chunk = s.recv(4096)
+                if not chunk:
+                    break
+                reply += chunk
+    except OSError:
+        pass
+    if reply.strip():
+        return reply.lstrip().startswith(b"{") and b'"ok"' in reply
+    name = name_of(port).lower()
+    return not name or "photocraft" in name

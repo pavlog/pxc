@@ -25,6 +25,8 @@ from .gui_common import (
     MUTED,
     ON_ACCENT,
     PANEL,
+    ThinScrollbar,
+    bind_wheel,
     cancel_later,
     focus_back,
     focus_owner,
@@ -74,6 +76,7 @@ def place(bx: int, by: int, bw: int, bh: int, w: int, h: int, area, gap: int) ->
     return x, max(y0, min(by, y1 - h))
 
 
+LINES_MIN = 8  # a list that has to scroll shows at least this many lines
 LIST_TOP_GAP = 6  # extra room above the first line of a list, so it does not stick to the group chips
 
 
@@ -103,6 +106,8 @@ class StyleGrid:
         self.customs, self.on_menu, self.empty_label = customs, on_menu, empty_label
         self.group = group if 0 <= group < len(groups) else (CUSTOM if group == CUSTOM or not groups else 0)
         self.top = None
+        self.pos = None  # (x, y) of the open popup
+        self._bar = None  # the scroll bar of a list longer than the screen
         self.menu_open = False  # a right-click menu is open over the popup (it stays open, user 21.11.)
         self.chips: list[tk.Label] = []  # [Custom prompts, group 1, group 2, ...]
         self.tiles: list[tk.Frame] = []  # the tiles of the chosen group (each has .style and .canvas)
@@ -163,12 +168,14 @@ class StyleGrid:
         top.bind("<Escape>", lambda e: self.close())
         top.bind("<ButtonPress>", self._click, add="+")
         top.bind("<FocusOut>", self._focus_out, add="+")
+        bind_wheel(top, lambda e: self._bar.wheel(e) if self._bar is not None else None)
         top.update_idletasks()
         w, h = top.winfo_reqwidth(), top.winfo_reqheight()
         bx, by, bw, bh = below_w.winfo_rootx(), below_w.winfo_rooty(), below_w.winfo_width(), below_w.winfo_height()
         area = self.monitor(bx, by + bh) if self.monitor else (0, 0, top.winfo_screenwidth(), top.winfo_screenheight())
         if at is not None:
             x, y = at(w, h)
+            h = self._cut_lines(area[3] - max(area[1], int(y)))
             y = max(area[1], min(int(y), area[3] - h))
         else:
             x, y = place(bx, by, bw, bh, w, h, area, self._px(2))
@@ -186,7 +193,7 @@ class StyleGrid:
             if want is not None:
                 self.align_chips(want - y, mid)
                 top.update_idletasks()
-                h = top.winfo_reqheight()
+                h = self._cut_lines(area[3] - y)
                 y = max(area[1], min(int(y), area[3] - h))
         top.wm_geometry(f"+{x}+{y}")
         self.pos = (x, y)
@@ -263,6 +270,7 @@ class StyleGrid:
     def close(self):
         self.menu_open = False
         self._hide_tip()
+        self.pos = self._bar = None
         top, self.top = self.top, None
         held = holds_focus(top)
         if top is not None:
@@ -360,15 +368,22 @@ class StyleGrid:
                 self.on_group(i)
         for t in self.tiles + self.rows:
             t.destroy()
-        self.tiles, self.rows, self._imgs = [], [], []
+        self.tiles, self.rows, self._imgs, self._bar = [], [], [], None
         rows = i != CUSTOM and bool(self.groups[i].get("rows"))  # a group of text lines (Fill's templates, 16.12.)
         self._show_note(i != CUSTOM and not rows)
-        if i == CUSTOM:
-            self._show_customs()
+        if i == CUSTOM or rows:
+            if rows:
+                self._show_lines([(s["name"], s, "style", s) for s in self.groups[i]["styles"]])
+            else:
+                self._show_customs()
+            if self.pos and self.monitor:  # open already: the list ends where the screen ends
+                self.top.update_idletasks()
+                self._cut_lines(self.monitor(*self.pos)[3] - self.pos[1])
             return
-        if rows:
-            self._show_lines([(s["name"], s, "style", s) for s in self.groups[i]["styles"]])
-            return
+        self._show_tiles(i)
+
+    def _show_tiles(self, i: int):
+        """The styles of group i as square pictures."""
         s, gap = self._px(TILE), self._px(GAP)
         ring = 2 * self._px(2)
         for c in range(
@@ -457,9 +472,35 @@ class StyleGrid:
             empty=self.empty_label,
         )
 
-    def _show_lines(self, lines: list, empty: str = ""):
+    def _cut_lines(self, room: int) -> int:
+        """A list that makes the popup higher than `room` px scrolls instead. The popup's height afterwards."""
+        top = self.top
+        h = top.winfo_reqheight()
+        if h <= room or not self.rows or not self.rows[0].lines:
+            return h
+        holder = self.rows[0]
+        now, line = holder.winfo_reqheight(), holder.lines[-1].winfo_reqheight()
+        high = max(LINES_MIN * line, now - (h - room))
+        if high < now:
+            holder.destroy()
+            self._show_lines(*self._lines_args, room=high)
+            top.update_idletasks()
+        return top.winfo_reqheight()
+
+    def _scroll_box(self, holder: tk.Frame, room: int) -> tk.Frame:
+        """The frame for the lines of a list that scrolls, `room` px high, with its thin bar."""
+        cv = tk.Canvas(holder, bg=BG, highlightthickness=0, bd=0, height=room, width=1)
+        cv.pack(side="left", fill="both", expand=True)
+        box = tk.Frame(cv, bg=BG)
+        cv.create_window(0, 0, window=box, anchor="nw", width=self._width() - self._px(10))
+        self._bar = ThinScrollbar(holder, cv, self._px(6), BG)
+        self._bar.show()
+        return box
+
+    def _show_lines(self, lines: list, empty: str = "", room: int = 0):
         """A list in the box instead of tiles: lines of (label, item, kind "custom" | "style", style); a click uses a saved
-        prompt or picks a style, a right-click opens that kind's menu."""
+        prompt or picks a style, a right-click opens that kind's menu. `room`: px of height for a list that scrolls."""
+        self._lines_args = (lines, empty)
         for c in range(2 * COLS - 1):
             self.f_tiles.columnconfigure(c, uniform="", minsize=0)
         width = self._width()
@@ -467,13 +508,16 @@ class StyleGrid:
         holder.grid(row=0, column=0, columnspan=2 * COLS - 1, sticky="we")
         holder.lines = []
         self.rows = [holder]
+        self._bar, box = None, holder
+        if room:
+            box = self._scroll_box(holder, room)
         if not lines:
             tk.Label(holder, text=empty, bg=BG, fg=MUTED, font=font(9), anchor="w", padx=self._px(4), width=1).pack(
                 fill="x"
             )
         for n, (label, item, kind, style) in enumerate(lines):
             lbl = tk.Label(
-                holder,
+                box,
                 text=label,
                 bg=BG,
                 fg=FG,
@@ -495,7 +539,13 @@ class StyleGrid:
             lbl.bind("<Leave>", lambda ev, t=lbl: self._unhover(t), add="+")
             holder.lines.append(lbl)
         holder.update_idletasks()
-        holder.configure(width=width, height=max(1, sum(w.winfo_reqheight() for w in holder.winfo_children())))
+        high = max(1, sum(w.winfo_reqheight() for w in box.winfo_children()))
+        if room:
+            box.master.configure(
+                scrollregion=(0, 0, width, box.winfo_reqheight()),
+                yscrollincrement=2 * holder.lines[0].winfo_reqheight(),
+            )
+        holder.configure(width=width, height=room or high)
         holder.pack_propagate(False)
 
     def template_lines(self) -> list:

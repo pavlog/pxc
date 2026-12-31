@@ -192,6 +192,7 @@ class ComfyUI:
         parts = urllib.parse.urlsplit(self.url)
         self._https = parts.scheme == "https"
         self._host, self._port = parts.hostname or "127.0.0.1", parts.port or (443 if self._https else 80)
+        self._base = parts.path  # ComfyUI behind a proxy that serves it under a path (issue pxc #18), else ""
 
     def set_url(self, url: str) -> None:
         """Talk to another server from now on (Other settings > ComfyUI address): the lists of the old one are forgotten."""
@@ -231,7 +232,7 @@ class ComfyUI:
             conn = self._connection(fresh)
             reused = not fresh and getattr(conn, "sock", None) is not None
             try:
-                conn.request(method, path, body=data, headers=headers or {})
+                conn.request(method, self._base + path, body=data, headers=headers or {})
                 r = conn.getresponse()
                 body, status = r.read(), r.status
                 break
@@ -312,7 +313,7 @@ class ComfyUI:
         cls = http.client.HTTPSConnection if self._https else http.client.HTTPConnection
         conn = cls(self._host, self._port, timeout=timeout)
         try:
-            conn.request("GET", "/system_stats", headers={"Connection": "close"})
+            conn.request("GET", self._base + "/system_stats", headers={"Connection": "close"})
             conn.getresponse()
             return True
         except (TimeoutError, socket.timeout):

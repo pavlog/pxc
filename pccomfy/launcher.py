@@ -31,20 +31,13 @@ from . import config as cfgmod, tokenfile
 from .appname import APP_NAME
 from .config import CONFIG_BROKEN
 from .hostos import IS_MAC, IS_WINDOWS
+from .portowner import photocraft_answers, port_open
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "pxc.pyw"
 
 
 # ---------- helpers (from autostart.py, removed 16.11.: the start goes only through the shortcut, user's choice) ----------
-
-
-def port_open(host: str, port: int, timeout: float = 0.5) -> bool:
-    try:
-        with socket.create_connection((host, port), timeout=timeout):
-            return True
-    except OSError:
-        return False
 
 
 def bundled_python(root: Path = ROOT, windows: bool = IS_WINDOWS, windowed: bool = True) -> str:
@@ -226,7 +219,8 @@ def start_photocraft(
     pcc = cfg["photocraft"]
     host = pcc["host"]
     probe = is_open or (lambda: port_open(host, int(pcc["port"])))
-    if probe():
+    stranger = probe()
+    if stranger and (is_open is not None or photocraft_answers(host, int(pcc["port"]))):
         return False  # running with the control channel: only the window is missing
     if IS_MAC and exe:
         exe = app_binary(Path(exe)) or exe  # a .app bundle: the program inside it
@@ -237,7 +231,8 @@ def start_photocraft(
             f"{config_hint()}"
         )
     if bindable is not None or is_open is None:
-        ensure_control_port(cfg, bindable or can_bind, remember)
+        usable, taken = bindable or can_bind, int(pcc["port"])
+        ensure_control_port(cfg, (lambda h, p: p != taken and usable(h, p)) if stranger else usable, remember)
     port = int(pcc["port"])
     is_open = is_open or (lambda: port_open(host, port))
     Path(pcc["exchange_dir"]).expanduser().mkdir(parents=True, exist_ok=True)
@@ -309,7 +304,8 @@ def launch(exe: str) -> int:
             wrong, configured = wrong or configured, ""
         exe = configured or (remembered_photocraft() if IS_WINDOWS else "") or find_photocraft() or ""
         pcc = cfg["photocraft"]
-        if not exe and not IS_MAC and not port_open(pcc["host"], int(pcc["port"])):
+        at = pcc["host"], int(pcc["port"])
+        if not exe and not IS_MAC and not (port_open(*at) and photocraft_answers(*at)):
             if NOT_EXECUTABLE and offer_executable(NOT_EXECUTABLE[0]):  # A1: set the execute bit on his word
                 exe = str(NOT_EXECUTABLE[0])
             elif NOT_EXECUTABLE:

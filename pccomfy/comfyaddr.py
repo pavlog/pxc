@@ -2,7 +2,8 @@
 
 ``check_format`` turns the text into a clean address or says what is wrong; ``probe`` asks ``/system_stats``. Plain ``http`` is
 allowed (ComfyUI has no https of its own; a VM or another PC in the home network reaches it that way) but a server that is not
-this computer gets a warning. Addresses with a user name, a password or a path are refused.
+this computer gets a warning. A path stays (llama-swap and other proxies serve ComfyUI under one, issue pxc #18);
+addresses with a user name, a password, a query or a fragment are refused.
 """
 
 from __future__ import annotations
@@ -47,10 +48,11 @@ def check_format(text: str) -> tuple[str | None, str, str]:
         return None, "Invalid address: use http://host:port", ""
     if parts.username or parts.password or "@" in parts.netloc:
         return None, "No user name or password in the address", ""
-    if parts.path not in ("", "/") or parts.query or parts.fragment:
-        return None, "Only host and port, no path", ""
+    if parts.query or parts.fragment:
+        return None, "Only host, port and path, nothing after ? or #", ""
     host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
     url = f"{parts.scheme}://{host}" + (f":{port}" if port else "")
+    url += urllib.parse.quote(parts.path.rstrip("/"), safe="/%:@!$&'()*+,;=~")
     warn = UNENCRYPTED if parts.scheme == "http" and not is_local(url) else ""
     return url, "", warn
 
@@ -86,7 +88,7 @@ def probe_ex(url: str, timeout: float = 3.0, path: str = "/system_stats") -> tup
             )
         if conn.sock is not None:
             conn.sock.settimeout(timeout)  # the answer may take its time (a model loading)
-        conn.request("GET", path)
+        conn.request("GET", parts.path.rstrip("/") + path)
         r = conn.getresponse()
         body = r.read(200000)
     except (OSError, http.client.HTTPException) as e:

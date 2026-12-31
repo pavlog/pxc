@@ -59,6 +59,8 @@ from .comfy import NOT_REACHABLE, Cancelled, ComfyError, ComfyUI
 from .enums import JobStatus
 from .photocraft import CROP_PENDING, MODAL_OPEN, RESULT_WAITS, RUN_WAITS, PhotoCraft, PhotoCraftError
 from .background import BackgroundWay, sentence as background_sentence
+from .bridge_harmonize import HarmonizeMixin
+from .harmonize import HarmonizeWay, NoObject
 from .vary import VaryWay, drawn_size, needs_description, picture_key, without_negations
 from .vary import QUESTION as VARY_QUESTION
 
@@ -315,6 +317,7 @@ class Request:
     fill: FillWay = field(default_factory=FillWay)  # the way of Fill (and Remove's shift fix): see FillWay
     vary: VaryWay = field(default_factory=VaryWay)  # Vary Image: who describes the picture, and for which one
     background: BackgroundWay = field(default_factory=BackgroundWay)  # Replace Background: runs as edit, see there
+    harmonize: HarmonizeWay = field(default_factory=HarmonizeWay)  # Harmonize: runs as edit, see there
     group_name: str = ""  # several results: the name of the layer group they go into ("Fill Selection 3");
     # empty = "<mode> variants"
     scribble: bool = False  # Sketch, "Scribble on photo" (runs as edit): find the scribble, generate only a crop
@@ -1398,6 +1401,8 @@ class Job:
     strips: "imaging.Box | None" = None  # way ST: where the document lies in the canvas widened by strips (FILL_STRIP);
     #                                           src, mask, canvas and the boxes are then in that canvas until cut_strips
     cutout: "Image.Image | None" = None  # Replace Background: what stays of `src` (L, white = stays)
+    object: "Image.Image | None" = None  # Harmonize: where the top layer shows (L, white = the object)
+    old: list = field(default_factory=list)  # Harmonize: earlier results on top, hidden once the new one stays
     profile: "bytes | None" = None  # the document's, when `src` is converted for the model (colorprofile.py)
     margin: "tuple | None" = None  # Expand with an editor: the flat colour of the new canvas in `src`
     orig: int = 0  # the document's index and name when the picture was taken (_run_take)
@@ -1421,7 +1426,7 @@ from .bridge_background import NO_BACKGROUND, BackgroundMixin  # noqa: E402
 from .bridge_tools import BridgeToolsMixin  # noqa: E402  (after the names it takes from here, see bridge_tools.py)
 
 
-class Bridge(BridgeToolsMixin, BackgroundMixin):
+class Bridge(BridgeToolsMixin, BackgroundMixin, HarmonizeMixin):
     def __init__(self, pc: PhotoCraft, comfy: ComfyUI, exchange_dir: str | Path, keep_files: bool = False):
         self._seq_src = None  # (picture, mask) of the first variant while variants run one after the other
         self._variant_no = (
@@ -1759,6 +1764,7 @@ class Bridge(BridgeToolsMixin, BackgroundMixin):
             group=group,
             choose=choose or None,
             zoomed=[z for r in results for z in (r.get("zoomed") or [])],
+            cut=[z for r in results for z in (r.get("cut") or [])],
         )  # each variant's own (seq numbers)
         if req.mode == "upscale":
             out["documents"] = sum(r.get("documents", 0) for r in results)
@@ -2078,7 +2084,7 @@ class Bridge(BridgeToolsMixin, BackgroundMixin):
         box_sel = bool(
             req.bbox and req.mode == "edit" and doc.get("hasSelection")
         )  # BBOX: the selection stays, it is the box
-        if req.mode in ("edit", "txt2img") and doc.get("hasSelection") and not box_sel:
+        if req.mode in ("edit", "txt2img") and doc.get("hasSelection") and not box_sel and not req.harmonize.on:
             pc.execute(
                 "select.all"
             )  # these work on the whole picture: show it (the selection is then the whole canvas)
@@ -2111,6 +2117,7 @@ class Bridge(BridgeToolsMixin, BackgroundMixin):
         editor = self._check_mode(req, p, wf_paths)
 
         src = mask = found = None
+        old: list = []
         if req.mode != "txt2img" or has_sel or starts_from_image(req):
             if seq and seq[0] and self._seq_src is not None:
                 src, mask = self._seq_src[
@@ -2118,7 +2125,13 @@ class Bridge(BridgeToolsMixin, BackgroundMixin):
                 ]  # variant 2 and later: the picture of variant 1, not one with its result in it
             else:
                 progress(0.0, "Exporting the image from PhotoCraft", phase="prepare")
-                src, mask = self._export(orig, tag, need_mask=has_sel or box_sel)
+                if req.harmonize.on:
+                    try:
+                        src, mask, old = self._take_object(orig, tag)
+                    except NoObject as e:
+                        raise BridgeError(str(e)) from None
+                else:
+                    src, mask = self._export(orig, tag, need_mask=has_sel or box_sel)
                 self._seq_src = (src, mask) if seq else None
                 taken, self.on_taken = getattr(self, "on_taken", None), None
                 if taken is not None:  # the variants of this run in the queue take this picture (no second export)
@@ -2137,8 +2150,21 @@ class Bridge(BridgeToolsMixin, BackgroundMixin):
                 if seq and self._seq_src is not None:
                     self._seq_src = (*self._seq_src[:2], found, self._scribble_layer)
         req, job = self._plan(
-            req, p, src, mask, (W, H), wf_paths, editor, has_sel, box_sel=box_sel, keep=keep, found=found
+            req,
+            p,
+            src,
+            None if req.harmonize.on else mask,
+            (W, H),
+            wf_paths,
+            editor,
+            has_sel,
+            box_sel=box_sel,
+            keep=keep,
+            found=found,
         )
+        if req.harmonize.on:
+            self._plan_object(req, p, job, mask)
+            job.old = old
         if src is None:  # Text to image takes no picture, but its result goes into this document
             job.profile = self.document_profile(orig, tag)
         job.orig, job.orig_name = orig, orig_name
@@ -2988,7 +3014,7 @@ class Bridge(BridgeToolsMixin, BackgroundMixin):
         if req.background.on:
             return self._place_background(req, p, out, orig, tag, progress)
         base = (p.prompt.strip() or ("object" if req.remove else req.mode))[:40]
-        mode_name = "remove" if req.remove else req.mode
+        mode_name = "remove" if req.remove else "harmonize" if req.harmonize.on else req.mode
         t0 = time.monotonic()
         self._measure_drift(req, p, out)
         t0 = self._tlog("place_drift_start", t0)
@@ -2997,7 +3023,9 @@ class Bridge(BridgeToolsMixin, BackgroundMixin):
         lm_mode = effective_layer_mask(req.layer_mask, req.mode, editor, has_sel or obj_box is not None)
         if job.blend and req.layer_mask == "auto":
             lm_mode = "soft"
-        if lm_mode == "soft" and job.fill_k and bbox is not None:
+        if req.harmonize.on:  # its mask comes with each result (_object_back)
+            lm_mode = "soft" if req.harmonize.own_layer else "none"
+        elif lm_mode == "soft" and job.fill_k and bbox is not None:
             layer_mask = fill_k_mask(bbox, region)  # K: the box + 15 %, soft; fill_object makes it follow the object
         elif lm_mode == "soft" and (
             job.blend == "flat"
@@ -3047,6 +3075,8 @@ class Bridge(BridgeToolsMixin, BackgroundMixin):
         ):  # the layer is the whole canvas with the crop in it; the mask fades out to the crop's sides
             place, lm_mode = imaging.Box(0, 0, W, H), "soft"
             layer_mask = scribble.fade_mask((W, H), found.box, region)
+        elif req.harmonize.on and not req.harmonize.own_layer:
+            place = imaging.Box(0, 0, W, H)
         mode = lm_mode
         n_results = sum(len(ims) for _label, ims in results)
         # (the window runs ×n one after the other: each _place then has one result of seq[1])
@@ -3087,6 +3117,7 @@ class Bridge(BridgeToolsMixin, BackgroundMixin):
             for g, (_label, _i, raw, _c) in enumerate(items):
                 if imaging.outside_changed(raw.convert("RGB"), crop_plain, outside_small) > imaging.ZOOM_LIMIT:
                     zoomed.append(seq[0] + 1 if seq else g + 1)
+        cut = []  # Harmonize: the variants (1-based) whose shadow ends at the crop
         if seq:  # one variant of several: its number and the total in the names
             items = [(label, seq[0], im, seq[1]) for label, _i, im, _c in items]
         layers = []
@@ -3096,7 +3127,7 @@ class Bridge(BridgeToolsMixin, BackgroundMixin):
         for n, g in enumerate(reversed(range(len(items)))):
             label, i, raw, count = items[g]
             # Edit keeps real transparency (issue pxc #10); the ways that blend with the photo below need RGB
-            clear_ok = req.mode == "edit" and found is None and outside_small is None
+            clear_ok = req.mode == "edit" and found is None and outside_small is None and job.object is None
             rgb = imaging.edit_result(raw) if clear_ok else raw.convert("RGB")
             if outside_small is not None:  # BBOX: Flux 3 redraws the whole picture with slightly different colours
                 rgb = imaging.match_outside(rgb, crop_plain, outside_small)
@@ -3135,6 +3166,10 @@ class Bridge(BridgeToolsMixin, BackgroundMixin):
                     if drift is not None and req.fill.fix:
                         im = imaging.photo_border(im, ref, new, drift, out.size)
                 lm = layer_mask
+                if job.object is not None:
+                    im, lm, off = self._object_back(req, job, out)
+                    if off:
+                        cut.append(seq[0] + 1 if seq else g + 1)
                 if found is not None:  # colour matched to the photo around the scribble, pasted into the canvas
                     im, _m = scribble.put_back(imaging.to_rgb(src), im, found, region)
                     # Reference at scribble (window test 15.11.) and MiniMax (user 21.11.: it draws larger than the
@@ -3200,6 +3235,7 @@ class Bridge(BridgeToolsMixin, BackgroundMixin):
                 "autosave": None if saves_at_run(req) else req.autosave,
                 "src": src,
                 "profile": job.profile,
+                "old": (job.old or (self._choice or {}).get("old", [])) if req.harmonize.own_layer else [],
             }
             progress(1.0, f"Done (seed {p.seed})" + ("" if seq else ": pick a variant"), phase="place")
             return {
@@ -3215,7 +3251,10 @@ class Bridge(BridgeToolsMixin, BackgroundMixin):
                 "scribble_layer": None,
                 "choose": len(picks),
                 "zoomed": zoomed,
+                "cut": cut,
             }
+        if req.harmonize.own_layer:  # (the whole picture covers them)
+            self._hide_old(job.old)
         group = self._group(layers, group_title(req, f"AI {mode_name} variants")) if len(layers) > 1 else None
         if not saves_at_run(req):
             self._autosave_kept(req.autosave, src, stays, progress, job.profile)
@@ -3250,6 +3289,7 @@ class Bridge(BridgeToolsMixin, BackgroundMixin):
             # the scribble layer hidden above: the window's Undo of this result shows it again (user 23.11.)
             "scribble_layer": self._scribble_layer if found is not None and found.how == "layer" else None,
             "zoomed": zoomed,
+            "cut": cut,
         }
 
     # ---------- ComfyUI ----------
@@ -3684,7 +3724,7 @@ class Bridge(BridgeToolsMixin, BackgroundMixin):
         return on
 
     def _export(
-        self, orig: int, tag: str, need_mask: bool, skip_top: bool = False
+        self, orig: int, tag: str, need_mask: bool, skip_top: bool = False, drop: tuple[int, ...] = ()
     ) -> tuple[Image.Image, Image.Image | None]:
         """The picture (and the selection as a mask) from a throw-away duplicate."""
         pc = self.pc
@@ -3695,8 +3735,11 @@ class Bridge(BridgeToolsMixin, BackgroundMixin):
         # present the duplicate keeps its layers, drops the hidden ones and is flattened (the plain merged copy may include
         # them). The duplicate has its own layer ids: the hidden layers are found again by their position in the stack.
         layers0 = [l for l in doc0.get("layers", []) if isinstance(l, dict)]
-        # skip_top: the picture without the top layer (Scribble on photo compares it with the visible one)
-        hidden_at = [i for i, l in enumerate(layers0) if layer_visible(l) is False or (skip_top and i == 0)]
+        # skip_top: the picture without the top layer (Scribble on photo compares it with the visible one);
+        # drop: without the layers at these places (Harmonize)
+        hidden_at = [
+            i for i, l in enumerate(layers0) if layer_visible(l) is False or (skip_top and i == 0) or i in drop
+        ]
         # saving anything but one plain layer as PNG gives a PhotoCraft warning: only such a document goes direct
         if not need_mask and not hidden_at and len(layers0) <= 1 and all(plain_layer(l) for l in layers0):
             direct = self._export_direct(pc, tag)
@@ -4160,6 +4203,7 @@ class Bridge(BridgeToolsMixin, BackgroundMixin):
             layers = [placed[k] for k in sorted(placed)]
             self._choice = None
             self._autosave_choice(pk, range(len(pk["items"])))
+            self._hide_old(pk.get("old"))
             group = self._group(layers, pk.get("title") or "AI variants") if len(layers) > 1 else None
             self._variant_selection_back(pk.get("sel"))
             return group or layers[0]
@@ -4218,7 +4262,7 @@ class Bridge(BridgeToolsMixin, BackgroundMixin):
         if not pk or not pk["shown"]:
             return None
         k, layer = pk["shown"]
-        self._leave_variants(pk, [lid for i, lid in pk.get("placed", {}).items() if i != k])
+        self._leave_variants(pk, [lid for i, lid in pk.get("placed", {}).items() if i != k], pk.get("old"))
         self._autosave_choice(pk, [k])
         return layer
 
@@ -4244,16 +4288,17 @@ class Bridge(BridgeToolsMixin, BackgroundMixin):
                 self._leave_variants(pk, list(pk.get("placed", {}).values()))
                 self.variant_tidy()
 
-    def _leave_variants(self, pk: dict, layers: list) -> None:
-        if layers or pk.get("sel"):
-            self._choice_left = getattr(self, "_choice_left", []) + [(pk["orig"], pk["doc"], layers, pk.get("sel"))]
+    def _leave_variants(self, pk: dict, layers: list, old: "list | None" = None) -> None:
+        if layers or pk.get("sel") or old:
+            left = (pk["orig"], pk["doc"], layers, pk.get("sel"), old)
+            self._choice_left = getattr(self, "_choice_left", []) + [left]
 
     def variant_tidy(self) -> None:
         """Delete the layers of variants that were not kept and bring the selection back, in their document; the active
         document stays the active one."""
         with self._pc_lock():
             left, self._choice_left = getattr(self, "_choice_left", []), []
-            for index, name, layers, sel in left:
+            for index, name, layers, sel, old in left:
                 try:
                     orig = self._find_doc(index, name)
                 except BridgeError:
@@ -4264,6 +4309,7 @@ class Bridge(BridgeToolsMixin, BackgroundMixin):
                 try:
                     for lid in layers:
                         self._try("layer.delete", {"layer": lid})
+                    self._hide_old(old)
                     self._variant_selection_back(sel)
                 finally:
                     if active is not None and active != orig:

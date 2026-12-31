@@ -95,7 +95,9 @@ class ModeMixin:
         self._sync_start_denoise()
         self._update_vary_row()
         self._update_background_row()
+        self._update_harmonize_row()
         self._update_fill_way_row()
+        self._ly_leave()
         self._update_layout_row()
         expand = mode == "outpaint"  # Expand image: the plugin's own defaults, none of the finishing options
         if (
@@ -214,6 +216,8 @@ class ModeMixin:
         Not for Flux 3 either (NO_NATIVE_MODELS, user 13.11.), except its Text to image, Expand and Fill (to test, 8.12.)."""
         if self.v_model.get() in NO_NATIVE_MODELS and self.v_mode.get() not in NATIVE_KEEP_MODES:
             return False
+        if self.v_mode.get() == "harmonize":  # its crop goes out in a size of its own (harmonize.send_size)
+            return False
         if (
             self.v_model.get() == "sdxl"
             and self._run_mode() == "txt2img"
@@ -231,8 +235,9 @@ class ModeMixin:
             and self.v_mode.get() != "outpaint"
             and not self._smart_wanted()
         )  # Expand: fixed cap, no row (user 13.11.); Fill, Remove and Edit: the Smart resolution slider instead
+        around = HARMONIZE_CONTEXT_TIP if self.v_mode.get() == "harmonize" else CONTEXT_TIP
         for tt in getattr(self, "tt_context", ()):
-            tt.text = CONTEXT_TIP + (CONTEXT_TIP_NATIVE if want and self.v_mode.get() in NATIVE_SEL_MODES else "")
+            tt.text = around + (CONTEXT_TIP_NATIVE if want and self.v_mode.get() in NATIVE_SEL_MODES else "")
         if want:
             self._pack_post(self.f_native)
         else:
@@ -1592,6 +1597,7 @@ class ModeMixin:
         self.v_gen_mp.set(models.GEN_MP_STEPS[0])
         self.v_downsize.set(False)
         self.v_denoise.set(1.0)  # as a new window has it; the workflow's own value and the function's rule follow below
+        self.v_own_layer.set(False)
         self.v_vary.set(vary.Strength.SUBTLE)
         self.v_start_denoise.set(1.0)  # Denoise in Text to image starts at 1.0: a new picture (user 26.11.)
         self.v_feather.set(2.0)
@@ -2051,7 +2057,8 @@ class ModeMixin:
             self._show_advanced()
             if getattr(self, "_sized", False):
                 self._fit_height()
-        on(self.w_adv["Base res."], not scale)  # the picture goes in at its own size
+        harmonize = self.v_mode.get() == "harmonize"  # runs as Edit, but on a crop around the object
+        on(self.w_adv["Base res."], not scale and not harmonize)  # the picture goes in at its own size
         t2i = mode in T2I_MODES  # Context, Mask grow and Mask blur mean nothing without a picture: not shown
         for k in ("Context", "Mask grow", "Mask blur"):
             for w in (self.l_adv[k], self.w_adv[k]):
@@ -2059,8 +2066,8 @@ class ModeMixin:
                     w.grid_remove()
                 else:
                     w.grid()
-        on(self.w_adv["Context"], masked)
-        self._place_context(masked)  # only where there is a selection around which to look
+        on(self.w_adv["Context"], masked or harmonize)
+        self._place_context(masked or harmonize)  # only where there is a selection (or an object) to look around
         on(self.w_adv["Mask grow"], masked and not editor)
         on(self.w_adv["Mask blur"], masked and not editor)
         on(self.cb_lm, mode != "upscale", "readonly")  # Upscale opens a new document: no layer to mask
@@ -2208,7 +2215,7 @@ class ModeMixin:
         self._enforce_switch_files()
         # Qwen Turbo (the LoRA is in the file): no LoRA row at all, not a grey one (user 8.12.)
         self._update_options_box(has_lora and not built_in, [] if self._stage_row_live else stages)
-        self.w_detail.configure(state="normal" if self._run_mode() in SCALE_MODES else "disabled")
+        self.w_detail.configure(state="normal" if self.v_mode.get() in SCALE_MODES else "disabled")
         enhancing = has_writer and bool(self.v_enhance.get())
         self.cb_clip.configure(state="readonly" if (state == "disabled" and enhancing) else "disabled")
         self._update_feather_state()
@@ -2440,8 +2447,10 @@ class ModeMixin:
         return self.fill_way_edit() and not self.t_prompt.get("1.0", "end").strip()
 
     def _context_under_go(self) -> bool:
-        """Fill "Add something new": the Context slider stands under Generate instead of in the Advanced settings (user 15.12.:
+        """Fill "Add something new" and Harmonize: the Context slider stands under Generate instead of in the Advanced settings (user 15.12.:
         "unter dem generate button einblenden"; a new object's shadow or light often needs more of it)."""
+        if self.v_mode.get() == "harmonize":
+            return True
         v = getattr(self, "v_fill_way", None)
         return bool(v is not None and v.get() == FILL_WAY_ADD and self.fill_ways_offered())
 

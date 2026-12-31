@@ -5,7 +5,7 @@
 You pick a **function** at the top, type a prompt and press **Generate**. PxC sends the picture (or the selection)
 to ComfyUI and puts the result back into PhotoCraft as a new layer in a group, with a soft layer mask where that makes sense.
 
-On this page: [General tips](#general-tips) · [Which model offers which function](#which-model-offers-which-function) · [Model files](#model-files) · [Your models](#your-models) · [Functions at a glance](#functions-at-a-glance) (every function and mode with its tips) · [Tips per model](#tips-per-model) · [More features](#more-features) · [Shortcuts](#shortcuts)
+On this page: [General tips](#general-tips) · [Which model offers which function](#which-model-offers-which-function) · [Model files](#model-files) · [Functions at a glance](#functions-at-a-glance) (every function and mode with its tips) · [Tips per model](#tips-per-model) · [Your models](#your-models) (older model files) · [More features](#more-features) · [Shortcuts](#shortcuts)
 
 ## General tips
 
@@ -35,6 +35,7 @@ Not every model offers every function or mode: Krea, for example, only does Text
 | Edit › Scribble with reference | ✓ | ✓ | ✓ | | | | | | | | |
 | Remove Selection | ✓ | ✓ | ✓ | ✓ | | | | | | ✓ | |
 | Replace Background | | | | | | | | | | ✓ | |
+| Harmonize | | ✓ | ✓ | | | | | | | | |
 | Vary Image | ✓ | ✓ | ✓ | ✓ | ✓ | | ✓ | ✓ | | ✓ | |
 | Expand Image | ✓ | ✓ | ✓ | ✓ | | | ✓ | | | ✓ | |
 
@@ -45,20 +46,6 @@ Not every model offers every function or mode: Krea, for example, only does Text
 - Keep your models in a shared folder or under other names? **Link** picks the file; for symlinks and the live preview decoders see [Model files and their folders](models-map.md) (path, size and SHA-256 of every standard file, also as [plain text](models-map.txt)).
 - Eight other versions (Qwen Image 2.1 Turbo, MOSS Image Base, Kromoss, Fibo 2.0 Dev, Krea 2 Turbo fp8, MiniMax H3 w4a8, Z-Image Base, Kandinsky ImageSR INT8) are recognised and run with their model-card settings.
 - **Hide this model** is for models you do not use; **Find damaged files** (Model Links ▸ ⋯) checks your model files when a download may be broken.
-
-<a id="your-models"></a>
-
-### Your models
-
-You can also use your own model files, for **Text to Image** only: SD 1.5, SDXL, Pony, Illustrious, NoobAI, SD 3.5, Flux 1, Chroma, Anima. This is experimental, some files may not work.
-
-- **Add a file:** put it into ComfyUI's `checkpoints` or `diffusion_models` folder and restart ComfyUI. PxC recognises its type by itself; if it is not in the list, press **Find models** (gear window ▸ Your models).
-- **Pick the right preset** there: PxC guesses it from the file name. For Turbo, Lightning and other fast SDXL files choose "SDXL · Fast (few steps)". Do pictures look burnt, grey or unfinished? Compare steps and CFG with the model's page, then try another preset.
-- **A warning sign** at a file names what is missing, mostly a text encoder or VAE the file does not bring along.
-- **Grey pictures from an SDXL file?** Set **Prediction** to v-prediction in the Advanced settings.
-- **Negative prompt:** it only works with a CFG above 1, so not with most fast models.
-- **Picture size:** SD 1.5 and SDXL draw small pictures (SD 1.5 up to 768 px per side, SDXL about 1 megapixel), and PxC scales them to your canvas. So use a canvas of about that size, and avoid very wide or tall ones: they get stretched. For a larger picture, tick **Hires fix** (SDXL only, in the Advanced settings): it opens as a new document.
-- Each file keeps its own settings, negative prompt and custom LoRAs.
 
 ## Functions at a glance
 
@@ -137,6 +124,21 @@ You can also use your own model files, for **Text to Image** only: SD 1.5, SDXL,
 - For fur or hair, say in **Made of** what the subject is made of: the edge gets see-through where it should be. For glass and other see-through objects this is still experimental: the old background can show through.
 - It needs the files of RMBG-3.0 (8.4 GB, plus 4.9 GB for its text encoder if you do not have it yet; listed as optional files of the model) and ComfyUI 0.48 or newer. RMBG-3.0 is licensed CC BY-NC 4.0: **non-commercial use only**.
 
+<a id="harmonize"></a>
+
+### <img src="../readme-images/icons/harmonize.png" alt="" width="20" height="20">&nbsp; Harmonize
+
+Matches a cut-out object to the picture below it: light, colors and shadow. Experimental, will be improved further.
+
+- **Two layers are enough:** your cut-out person or object on the top layer, the picture below it. Not cut out yet? The scissors (Cut out) do it. Everything visible below counts as the picture; hidden layers are left out.
+- **Place and scale it first:** Harmonize does not move or resize anything.
+- **The result** is one new layer with the whole picture. Tick **Keep object on its own layer (with mask)** and the new layer shows only the object and its shadow, with a layer mask you can paint on. Your own layers stay as they are either way.
+- **The prompt is ready to use**, for every object. You do not have to say what the object is.
+- **Is a long shadow cut off?** Raise **Context**, right under Generate: it sets how much of the picture around the object the model may change. PxC says so in the line at the bottom when a shadow is cut off.
+- **Three variants** to choose from, as in Fill Selection. Not happy? Press Generate again: earlier Harmonize results on top are ignored.
+- **Small things can change:** compare the face and fine patterns with your original.
+- Supported by Qwen Image 2.1 and Flux 2 (much faster). Each needs a small LoRA (168 MB and 331 MB; **Download missing files** gets it). The one for Flux 2 is for **non-commercial use only**.
+
 <a id="edit"></a>
 
 ### <img src="../readme-images/icons/edit.png" alt="" width="20" height="20">&nbsp; Edit
@@ -183,7 +185,7 @@ Five modes in a list.
 
 - The picture is cleaned up at the same size, as a new layer.
 - Each model has one ready-made prompt for it in the prompt field. With Kandinsky ImageSR there is no prompt: it works at 1x, and the **Creativity** slider sets how much new detail it adds.
-- **Mix Source/New** blends your plainly enlarged picture into the result. Pull it lower when the result looks over-sharp or wrinkles get too deep; higher suits buildings and landscapes. With Kandinsky ImageSR and Flux 3 it sits under Generate, with the other models in the Advanced settings (in Refine Image it has no effect with Fibo and MiniMax and is greyed out). Only want another mix? With Kandinsky ImageSR or a fixed seed (Advanced settings), hide the result layer (or click Undo in PxC), change only this slider and press Generate: PxC mixes the last result again at once, without a new run.
+- **Mix Source/New** blends your plainly enlarged picture into the result. Pull it lower when the result looks over-sharp or wrinkles get too deep; higher suits buildings and landscapes. With Kandinsky ImageSR and Flux 3 it sits under Generate, with the other models in the Advanced settings. Only want another mix? With Kandinsky ImageSR or a fixed seed (Advanced settings), hide the result layer (or click Undo in PxC), change only this slider and press Generate: PxC mixes the last result again at once, without a new run.
 
 <a id="vary-image"></a>
 
@@ -217,7 +219,7 @@ What holds for one model only; tips for every model of a function stand under th
 
 - **Scribble on photo:** the text asks for a shadow where the object touches the ground. For something in the air (a plane, a bird), delete that sentence, or it may get a shadow on the ground. It always runs the Magic Prompt.
 - **Sketch to image:** works with and without the Magic Prompt; without it, it is about a third faster.
-- **Resolution** (Fill Selection with a prompt, Remove, Replace Background, Edit): the slider under Generate sets how many pixels the model paints with. Left is quickest, right is sharper on large selections, but slower and it needs more graphics memory. The colored dot and the word beside it say how sharp the result will come back; **Auto** sets the slider for you. It replaces the "original size" setting for this model.
+- **Resolution** (Fill Selection with a prompt, Remove, Replace Background, Edit): the slider under Generate sets how many pixels the model paints with. Left is quickest, right is sharper on large selections, but slower and it needs more graphics memory. The colored dot and the word beside it say how sharp the result will come back; **Auto** (blue while it is on) sets the slider for you. It replaces the "original size" setting for this model.
 
 ### MiniMax H3 Image
 
@@ -226,6 +228,22 @@ What holds for one model only; tips for every model of a function stand under th
 ### Qwen Image 2.1
 
 - **Remove Selection:** download the optional Pruna remove LoRA (in the Qwen settings; it also needs the Turbo LoRA). Remove then runs in 8 steps and removes more cleanly: 35 of 40 test pictures were clean, against 28 without it.
+
+<a id="your-models"></a>
+
+## Your models
+
+> **These are not the state-of-the-art models.** "Your models" is an extra for older and community model files you already have. For the best results use the models PxC is built for, such as Flux 3, Qwen Image 2.1 or Ideogram 4.6 ([all models and what they can do](#which-model-offers-which-function)).
+
+It works for **Text to Image** only, with SD 1.5, SDXL, Pony, Illustrious, NoobAI, SD 3.5, Flux 1, Chroma and Anima. This is experimental, some files may not work.
+
+- **Add a file:** put it into ComfyUI's `checkpoints` or `diffusion_models` folder and restart ComfyUI. PxC recognises its type by itself; if it is not in the list, press **Find models** (gear window ▸ Your models).
+- **Pick the right preset** there: PxC guesses it from the file name. For Turbo, Lightning and other fast SDXL files choose "SDXL · Fast (few steps)". Do pictures look burnt, grey or unfinished? Compare steps and CFG with the model's page, then try another preset.
+- **A warning sign** at a file names what is missing, mostly a text encoder or VAE the file does not bring along.
+- **Grey pictures from an SDXL file?** Set **Prediction** to v-prediction in the Advanced settings.
+- **Negative prompt:** it only works with a CFG above 1, so not with most fast models.
+- **Picture size:** SD 1.5 and SDXL draw small pictures (SD 1.5 up to 768 px per side, SDXL about 1 megapixel), and PxC scales them to your canvas. So use a canvas of about that size, and avoid very wide or tall ones: they get stretched. For a larger picture, tick **Hires fix** (SDXL only, in the Advanced settings): it opens as a new document.
+- Each file keeps its own settings, negative prompt and custom LoRAs.
 
 ## More features
 

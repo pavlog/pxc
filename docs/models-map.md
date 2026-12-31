@@ -28,6 +28,7 @@ The same list as plain text, one file per line, for comparing: [models-map.txt](
 | `models/text_encoders/qwen3vl_4b_int8_convrot.safetensors` | Text encoder | optional | 4.9 GB | Enhance my Prompt with LLM, Describe Canvas, Describe Multi Image Slot, Sketch to image, Scribble on photo, Scribble with reference, Vary Image | `32de113cbf8282b02cbff0794b637b9d6676da09314a1db5a30bcea9bf4ee01c` |
 | `models/text_encoders/qwen_3_8b_fp8mixed.safetensors` | Text encoder | required | 8.7 GB | all functions | `abad16806e0cbabc54e0325d6565847443fe396d5f0be38bb3cd3fe75a1201d6` |
 | `models/vae/flux2-vae.safetensors` | VAE | required | 336 MB | all functions | `d64f3a68e1cc4f9f4e29b6e0da38a0204fe9a49f2d4053f0ec1fa1ca02f9c4b5` |
+| `models/loras/Flux 2/flux2_klein_rmsharmonize.safetensors` | LoRA | optional | 331 MB | Harmonize | `75077d6b0411576517793be6c5e9735438f942c9abcb2b302f867595f1bcd596` |
 | `models/loras/Flux 2/ultra_real_v4.safetensors` | LoRA | optional | 166 MB | Upscale, Refine Image | `df2307852d99e103917e6bc60e58da8971769bf716dee443f10b201fcee6ca18` |
 | `models/vae_approx/taef2_decoder.pth` | Preview decoder | optional | 3 MB | live preview | `0a44a31e1ae59eb9dbf9359d24942fd3ef5928162c1800d97a28c61d51be0ab5` |
 
@@ -113,6 +114,7 @@ The same list as plain text, one file per line, for comparing: [models-map.txt](
 | `models/text_encoders/qwen3.5_9b_w4a8_gptq.safetensors` | Text encoder | optional | 7.3 GB | Enhance my Prompt with LLM, Describe Canvas, Describe Multi Image Slot, Sketch to image, Scribble on photo, Scribble with reference | `4cc6a1543ad2061806da46f35f90cadb4801dcba246c44782cf42ec0feb6407c` |
 | `models/text_encoders/qwen3vl_8b_int8_convrot.safetensors` | Text encoder | required | 9.4 GB | all functions | `8bfd0f6e12abf2d2d697ecc888e5e90b0d6741d6708f05799f53afa560452e8f` |
 | `models/vae/qwen_image_2.1_vae_bf16.safetensors` | VAE | required | 676 MB | all functions | `bb21f7473051e1ac368515dd3f2e15cd44d7a11748ee8823e1ddca3e4876b7c9` |
+| `models/loras/qwen/Qwenimag21_c2-st2000.safetensors` | LoRA | optional | 168 MB | Harmonize | `b32903f74a8afb9e7f80ceba513734f63865eb24588eedae87e3dd31478e4749` |
 | `models/loras/qwen/p_q_image_2.1_remove_object_8_steps_v0.1_comfyui_bf16.safetensors` | LoRA | optional | 168 MB | Better Remove in our tests; the other functions don't use it. Needs the Turbo LoRA. | `d544247e3d70a8476f447ae5ad7f6955b3d0a4db9509f7344bbf8f38b4e6662c` |
 | `models/loras/qwen/qwen_image_2.1_turbo_lora_avg_rank_178_bf16.safetensors` | LoRA | optional | 913 MB | Turbo LoRA | `208dd43250e1e01467ba190572ae2e7107a7870ec1ff026bc65f791fa1e80e95` |
 | `models/vae_approx/taeqi2_1_decoder.pth` | Preview decoder | optional | 15 MB | live preview | `53c2212f4ea6c8ad06a30d4969d891f80339ff87bb3f77fe793848613d3a9042` |

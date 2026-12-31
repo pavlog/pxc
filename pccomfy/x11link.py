@@ -404,7 +404,8 @@ def managed_plain(win) -> bool:
             x11.no_decorations(top)
         if shown:  # once the caller has placed it, as Tk itself maps a new window
             # on the root, whose callbacks outlive a closed window; gui_common.idle would be an import circle
-            win.nametowidget(".").after_idle(_show_new, win)
+            root = win.nametowidget(".")
+            root.after_idle(_show_new, win)
         return bool(top)
     except (tk.TclError, AttributeError, OSError, ctypes.ArgumentError):
         return False

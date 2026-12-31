@@ -51,12 +51,14 @@ def check_file(path: str, windows: bool = IS_WINDOWS) -> tuple[bool, str]:
     return True, "Start file found"
 
 
-def command_for(path: str, windows: bool = IS_WINDOWS) -> list[str]:
+def command_for(path: str, windows: bool = IS_WINDOWS) -> "list[str] | str":
     """The command that runs the start file. Windows: ``cmd /c`` for a .bat (it runs in a console window of its own, so the
-    log stays visible like when started by hand); Linux and macOS: ``bash`` for a .sh, else the file itself."""
+    log stays visible like when started by hand); Linux and macOS: ``bash`` for a .sh, else the file itself.
+    The .bat is a finished command line: ``/s`` takes the outer quotes off and leaves the path quoted, so an ``&`` in a
+    folder name is no second command (a list would quote only a path with a space)."""
     p = str(path).strip().strip('"')
     if windows:
-        return ["cmd.exe", "/c", p] if Path(p).suffix.lower() in (".bat", ".cmd") else [p]
+        return f'cmd.exe /s /c ""{p}""' if Path(p).suffix.lower() in (".bat", ".cmd") else [p]
     return ["bash", p] if Path(p).suffix.lower() == ".sh" else [p]
 
 
