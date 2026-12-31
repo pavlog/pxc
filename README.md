@@ -79,7 +79,7 @@ Bug fixes and all older versions: [Changelog](CHANGELOG.md).
 <table>
 <tr>
 <td width="50%" valign="top"><b>Harmonize</b><br><a href="readme-images/examples/harmonize-chair.jpg"><img src="readme-images/examples/harmonize-chair.jpg" width="100%"></a><br><small>Flux 2 Klein</small></td>
-<td width="50%" valign="top"><b>Harmonize</b><br><a href="readme-images/examples/harmonize-perfume.jpg"><img src="readme-images/examples/harmonize-perfume.jpg" width="100%"></a><br><small>Qwen Image 2.1</small></td>
+<td width="50%" valign="top"><b>Harmonize</b><br><a href="readme-images/examples/harmonize-old-woman.jpg"><img src="readme-images/examples/harmonize-old-woman.jpg" width="100%"></a><br><small>Qwen Image 2.1</small></td>
 </tr>
 <tr>
 <td width="50%" valign="top"><b>Harmonize</b><br><a href="readme-images/examples/harmonize-woman.jpg"><img src="readme-images/examples/harmonize-woman.jpg" width="100%"></a><br><small>Qwen Image 2.1</small></td>
